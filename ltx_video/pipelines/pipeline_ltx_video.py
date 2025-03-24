@@ -34,9 +34,9 @@ from ltx_video.models.autoencoders.vae_encode import (
 )
 from ltx_video.models.transformers.symmetric_patchifier import Patchifier
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
-from ltx_video.schedulers.rf import TimestepShifter
+from ltx_video.schedulers.rf import TimestepShifter, RectifiedFlowScheduler
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
-from ltx_video.utils.prompt_enhance_utils import generate_cinematic_prompt
+from ltx_video.utils.prompt_enhance_utils import generate_cinematic_prompt, generate_cinematic_prompt_by_api
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
@@ -229,9 +229,9 @@ class LTXVideoPipeline(DiffusionPipeline):
         self,
         tokenizer: T5Tokenizer,
         text_encoder: T5EncoderModel,
-        vae: AutoencoderKL,
+        vae: Union[AutoencoderKL, CausalVideoAutoencoder],
         transformer: Transformer3DModel,
-        scheduler: DPMSolverMultistepScheduler,
+        scheduler: Union[DPMSolverMultistepScheduler, RectifiedFlowScheduler],
         patchifier: Patchifier,
         prompt_enhancer_image_caption_model: AutoModelForCausalLM,
         prompt_enhancer_image_caption_processor: AutoProcessor,
@@ -353,11 +353,10 @@ class LTXVideoPipeline(DiffusionPipeline):
                 )
 
             prompt_attention_mask = text_inputs.attention_mask
-            prompt_attention_mask = prompt_attention_mask.to(text_enc_device)
             prompt_attention_mask = prompt_attention_mask.to(device)
 
             prompt_embeds = self.text_encoder(
-                text_input_ids.to(text_enc_device), attention_mask=prompt_attention_mask
+                text_input_ids.to(device), attention_mask=prompt_attention_mask
             )
             prompt_embeds = prompt_embeds[0]
 
@@ -380,7 +379,8 @@ class LTXVideoPipeline(DiffusionPipeline):
         prompt_attention_mask = prompt_attention_mask.view(
             bs_embed * num_images_per_prompt, -1
         )
-
+        # set mask
+        prompt_embeds = prompt_embeds * prompt_attention_mask.unsqueeze(2)
         # get unconditional embeddings for classifier free guidance
         if do_classifier_free_guidance and negative_prompt_embeds is None:
             uncond_tokens = self._text_preprocessing(negative_prompt)
@@ -397,14 +397,15 @@ class LTXVideoPipeline(DiffusionPipeline):
             )
             negative_prompt_attention_mask = uncond_input.attention_mask
             negative_prompt_attention_mask = negative_prompt_attention_mask.to(
-                text_enc_device
+                device
             )
 
             negative_prompt_embeds = self.text_encoder(
-                uncond_input.input_ids.to(text_enc_device),
+                uncond_input.input_ids.to(device),
                 attention_mask=negative_prompt_attention_mask,
             )
             negative_prompt_embeds = negative_prompt_embeds[0]
+            negative_prompt_embeds = negative_prompt_embeds * negative_prompt_attention_mask.unsqueeze(2)
 
         if do_classifier_free_guidance:
             # duplicate unconditional embeddings for each generation per prompt, using mps friendly method
@@ -471,6 +472,11 @@ class LTXVideoPipeline(DiffusionPipeline):
         prompt_attention_mask=None,
         negative_prompt_attention_mask=None,
         enhance_prompt=False,
+        prompt_enhancer_api=False,
+        prompt_enhancer_image_caption_model_openapi_url=None,
+        prompt_enhancer_image_caption_model_openapi_key=None,
+        prompt_enhancer_llm_model_openapi_url=None,
+        prompt_enhancer_llm_model_openapi_key=None,
     ):
         if height % 8 != 0 or width % 8 != 0:
             raise ValueError(
@@ -532,7 +538,7 @@ class LTXVideoPipeline(DiffusionPipeline):
                     f" {negative_prompt_attention_mask.shape}."
                 )
 
-        if enhance_prompt:
+        if enhance_prompt and not prompt_enhancer_api:
             assert (
                 self.prompt_enhancer_image_caption_model is not None
             ), "Image caption model must be initialized if enhance_prompt is True"
@@ -545,6 +551,20 @@ class LTXVideoPipeline(DiffusionPipeline):
             assert (
                 self.prompt_enhancer_llm_tokenizer is not None
             ), "Text prompt enhancer tokenizer must be initialized if enhance_prompt is True"
+
+        if prompt_enhancer_api:
+            assert (
+                    prompt_enhancer_image_caption_model_openapi_url is not None
+            ), "Image caption model openapi url must be initialized if prompt_enhancer_api is True"
+            assert (
+                    prompt_enhancer_image_caption_model_openapi_key is not None
+            ), "Image caption model openapi key must be initialized if prompt_enhancer_api is True"
+            assert (
+                    prompt_enhancer_llm_model_openapi_url is not None
+            ), "Text prompt enhancer model openapi url must be initialized if prompt_enhancer_api is True"
+            assert (
+                    prompt_enhancer_llm_model_openapi_key is not None
+            ), "Text prompt enhancer model openapi key must be initialized if prompt_enhancer_api is True"
 
     def _text_preprocessing(self, text):
         if not isinstance(text, (tuple, list)):
@@ -682,7 +702,9 @@ class LTXVideoPipeline(DiffusionPipeline):
         mixed_precision: bool = False,
         offload_to_cpu: bool = False,
         enhance_prompt: bool = False,
+        prompt_enhancer_api: Optional[bool] = False,
         text_encoder_max_tokens: int = 256,
+        transformer_type: str = "q8_kernels",
         **kwargs,
     ) -> Union[ImagePipelineOutput, Tuple]:
         """
@@ -749,6 +771,8 @@ class LTXVideoPipeline(DiffusionPipeline):
                 the requested resolution. Useful for generating non-square images.
             enhance_prompt (`bool`, *optional*, defaults to `False`):
                 If set to `True`, the prompt is enhanced using a LLM model.
+            prompt_enhancer_api (`bool`, *optional*, defaults to `False`):
+                If set to `True`, the prompt is generated and enhanced using many OpenAPI servers.
             text_encoder_max_tokens (`int`, *optional*, defaults to `256`):
                 The maximum number of tokens to use for the text encoder.
 
@@ -773,6 +797,12 @@ class LTXVideoPipeline(DiffusionPipeline):
             negative_prompt_embeds,
             prompt_attention_mask,
             negative_prompt_attention_mask,
+            enhance_prompt,
+            prompt_enhancer_api,
+            kwargs.get("prompt_enhancer_image_caption_model_openapi_url", None),
+            kwargs.get("prompt_enhancer_image_caption_model_openapi_key", None),
+            kwargs.get("prompt_enhancer_llm_model_openapi_url", None),
+            kwargs.get("prompt_enhancer_llm_model_openapi_key", None),
         )
 
         if kwargs.get("media_items", None) is not None:
@@ -789,6 +819,17 @@ class LTXVideoPipeline(DiffusionPipeline):
             batch_size = len(prompt)
         else:
             batch_size = prompt_embeds.shape[0]
+            assert isinstance(generator, torch.Generator)
+        if generator and isinstance(generator, list):
+            if isinstance(prompt, str):
+                prompt = [prompt]*len(generator)
+                batch_size = len(generator)
+            elif isinstance(prompt, list):
+                if len(prompt) > len(generator):
+                    generator = (generator * len(prompt))[:len(prompt)]
+                elif len(prompt) < len(generator):
+                    batch_size = len(generator)
+                    prompt = (prompt * len(generator))[:len(generator)]
 
         device = self._execution_device
 
@@ -808,29 +849,42 @@ class LTXVideoPipeline(DiffusionPipeline):
         if do_spatio_temporal_guidance:
             skip_layer_mask = self.transformer.create_skip_layer_mask(
                 batch_size, num_conds, 2, skip_block_list
-            )
+            ).to(self._execution_device)
 
         if enhance_prompt:
-            self.prompt_enhancer_image_caption_model = (
-                self.prompt_enhancer_image_caption_model.to(self._execution_device)
-            )
-            self.prompt_enhancer_llm_model = self.prompt_enhancer_llm_model.to(
-                self._execution_device
-            )
+            if prompt_enhancer_api:
+                understand_image_open_api_url = kwargs.get('prompt_enhancer_image_caption_model_openapi_url', None)
+                understand_image_open_api_key = kwargs.get('prompt_enhancer_image_caption_model_openapi_key', None)
+                beaut_prompt_open_api_url = kwargs.get('prompt_enhancer_llm_model_openapi_url', None)
+                beaut_prompt_open_api_key = kwargs.get('prompt_enhancer_llm_model_openapi_key', None)
 
-            prompt = generate_cinematic_prompt(
-                self.prompt_enhancer_image_caption_model,
-                self.prompt_enhancer_image_caption_processor,
-                self.prompt_enhancer_llm_model,
-                self.prompt_enhancer_llm_tokenizer,
-                prompt,
-                conditioning_items,
-                max_new_tokens=text_encoder_max_tokens,
-            )
+                prompt = generate_cinematic_prompt_by_api(prompt,
+                                                          understand_image_open_api_url,
+                                                          understand_image_open_api_key,
+                                                          beaut_prompt_open_api_url,
+                                                          beaut_prompt_open_api_key,
+                                                          conditioning_items=conditioning_items)
+            else:
+                if self.prompt_enhancer_image_caption_model.device != self._execution_device:
+                    self.prompt_enhancer_image_caption_model = (
+                        self.prompt_enhancer_image_caption_model.to(self._execution_device)
+                    )
+                if self.prompt_enhancer_llm_model.device != self._execution_device:
+                    self.prompt_enhancer_llm_model = self.prompt_enhancer_llm_model.to(
+                        self._execution_device
+                    )
+
+                prompt = generate_cinematic_prompt(
+                    self.prompt_enhancer_image_caption_model,
+                    self.prompt_enhancer_image_caption_processor,
+                    self.prompt_enhancer_llm_model,
+                    self.prompt_enhancer_llm_tokenizer,
+                    prompt,
+                    conditioning_items,
+                    max_new_tokens=text_encoder_max_tokens,
+                )
 
         # 3. Encode input prompt
-        if self.text_encoder is not None:
-            self.text_encoder = self.text_encoder.to(self._execution_device)
 
         (
             prompt_embeds,
@@ -849,11 +903,9 @@ class LTXVideoPipeline(DiffusionPipeline):
             negative_prompt_attention_mask=negative_prompt_attention_mask,
             text_encoder_max_tokens=text_encoder_max_tokens,
         )
-
-        if offload_to_cpu and self.text_encoder is not None:
-            self.text_encoder = self.text_encoder.cpu()
-
-        self.transformer = self.transformer.to(self._execution_device)
+        # Manual release is chosen because the vae call does not use the `forward` method
+        if offload_to_cpu and self.vae is not None:
+            self.vae = self.vae.to(self._execution_device)
 
         prompt_embeds_batch = prompt_embeds
         prompt_attention_mask_batch = prompt_attention_mask
@@ -873,6 +925,9 @@ class LTXVideoPipeline(DiffusionPipeline):
                 ],
                 dim=0,
             )
+        if transformer_type == "q8_kernels":
+            prompt_attention_mask_batch = prompt_attention_mask_batch.argmin(-1).int().squeeze()
+            prompt_attention_mask_batch[prompt_attention_mask_batch == 0] = prompt_attention_mask.shape[1]
 
         # 3b. Encode and prepare conditioning data
         self.video_scale_factor = self.video_scale_factor if is_video else 1
@@ -942,6 +997,12 @@ class LTXVideoPipeline(DiffusionPipeline):
         num_warmup_steps = max(
             len(timesteps) - num_inference_steps * self.scheduler.order, 0
         )
+        if offload_to_cpu and self.vae is not None:
+            self.vae = self.vae.cpu()
+            if self._execution_device.type == "cuda":
+                torch.cuda.empty_cache()
+        if self.transformer.device != device:
+            self.transformer = self.transformer.to(device)
 
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in enumerate(timesteps):
@@ -1055,15 +1116,18 @@ class LTXVideoPipeline(DiffusionPipeline):
                 ):
                     noise_pred = noise_pred.chunk(2, dim=1)[0]
 
-                # compute previous image: x_t -> x_t-1
-                latents = self.denoising_step(
-                    latents,
-                    noise_pred,
-                    current_timestep,
-                    orig_conditioning_mask,
-                    t,
-                    extra_step_kwargs,
-                )
+                if not isinstance(self.scheduler, RectifiedFlowScheduler):
+                    latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs, return_dict=False)[0]
+                else:
+                    # compute previous image: x_t -> x_t-1
+                    latents = self.denoising_step(
+                        latents,
+                        noise_pred,
+                        current_timestep,
+                        orig_conditioning_mask,
+                        t,
+                        extra_step_kwargs,
+                    )
 
                 # call the callback, if provided
                 if i == len(timesteps) - 1 or (
@@ -1076,7 +1140,7 @@ class LTXVideoPipeline(DiffusionPipeline):
 
         if offload_to_cpu:
             self.transformer = self.transformer.cpu()
-            if self._execution_device == "cuda":
+            if self._execution_device.type == "cuda":
                 torch.cuda.empty_cache()
 
         # Remove the added conditioning latents
