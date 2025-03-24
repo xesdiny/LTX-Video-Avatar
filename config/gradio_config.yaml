@@ -1,0 +1,10 @@
+ckpt_path: "checkpoints/LTX-Video"
+precision: "bfloat16"
+text_encoder_model_name_or_path: "checkpoints/PixArt-XL-2-1024-MS"
+sampler: null
+offload_to_cpu: True
+prompt_enhancer_image_caption_model_openapi_url: "http://localhost:8001/v1"
+prompt_enhancer_image_caption_model_openapi_key: "token-abc456"
+prompt_enhancer_llm_model_openapi_url: "http://localhost:8000/v1"
+prompt_enhancer_llm_model_openapi_key: "token-abc123"
+transformer_type: "diffusers"

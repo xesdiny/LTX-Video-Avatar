@@ -184,7 +184,7 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
             (num_layers, batch_size * num_conds), device=self.device, dtype=self.dtype
         )
         for block_idx in skip_block_list:
-            mask[block_idx, ptb_index::num_conds] = 0
+            mask[block_idx, ptb_index*batch_size::] = 0
         return mask
 
     def _set_gradient_checkpointing(self, module, value=False):
@@ -433,6 +433,10 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
             batch_size, -1, embedded_timestep.shape[-1]
         )
 
+        if skip_layer_mask is None:
+            skip_layer_mask = torch.ones(
+                len(self.transformer_blocks), batch_size, device=hidden_states.device,dtype=hidden_states.dtype
+            )
         # 2. Blocks
         if self.caption_projection is not None:
             batch_size = hidden_states.shape[0]

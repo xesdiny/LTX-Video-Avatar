@@ -1,8 +1,11 @@
 import argparse
 import os
 import random
+import time
 from datetime import datetime
 from pathlib import Path
+
+from accelerate import cpu_offload_with_hook
 from diffusers.utils import logging
 from typing import Optional, List, Union
 
@@ -17,6 +20,7 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
+from arguments import get_args
 
 from ltx_video.models.autoencoders.causal_video_autoencoder import (
     CausalVideoAutoencoder,
@@ -24,8 +28,11 @@ from ltx_video.models.autoencoders.causal_video_autoencoder import (
 from ltx_video.models.transformers.symmetric_patchifier import SymmetricPatchifier
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
 from ltx_video.pipelines.pipeline_ltx_video import ConditioningItem, LTXVideoPipeline
+from q8_kernels.models.LTXVideo import LTXTransformer3DModel
+from ltx_video.pipelines.pipeline_ltx_video import LTXVideoPipeline
 from ltx_video.schedulers.rf import RectifiedFlowScheduler
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
+from ltx_video.utils.torch_utils import get_device
 
 MAX_HEIGHT = 720
 MAX_WIDTH = 1280
@@ -36,23 +43,27 @@ logger = logging.get_logger("LTX-Video")
 
 def get_total_gpu_memory():
     if torch.cuda.is_available():
-        total_memory = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        total_memory = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
         return total_memory
     return 0
 
 
-def get_device():
-    if torch.cuda.is_available():
-        return "cuda"
-    elif torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
+
+def load_transformer(transformer_dir, type="q8_kernels"):
+    if type == "q8_kernels":
+        print(f'load q8_kernels  from {transformer_dir}')
+        transformer = LTXTransformer3DModel.from_pretrained(transformer_dir)
+    else:
+        transformer = Transformer3DModel.from_pretrained(transformer_dir)
+    # if torch.cuda.is_available():
+    #     transformer = transformer.cuda()
+    return transformer
 
 
 def load_image_to_tensor_with_resize_and_crop(
-    image_input: Union[str, Image.Image],
-    target_height: int = 512,
-    target_width: int = 768,
+        image_input: Union[str, Image.Image],
+        target_height: int = 512,
+        target_width: int = 768,
 ) -> torch.Tensor:
     """Load and process an image into a tensor.
 
@@ -91,9 +102,8 @@ def load_image_to_tensor_with_resize_and_crop(
 
 
 def calculate_padding(
-    source_height: int, source_width: int, target_height: int, target_width: int
+        source_height: int, source_width: int, target_height: int, target_width: int
 ) -> tuple[int, int, int, int]:
-
     # Calculate total padding needed
     pad_height = target_height - source_height
     pad_width = target_width - source_width
@@ -138,14 +148,14 @@ def convert_prompt_to_filename(text: str, max_len: int = 20) -> str:
 
 # Generate output video name
 def get_unique_filename(
-    base: str,
-    ext: str,
-    prompt: str,
-    seed: int,
-    resolution: tuple[int, int, int],
-    dir: Path,
-    endswith=None,
-    index_range=1000,
+        base: str,
+        ext: str,
+        prompt: str,
+        seed: int,
+        resolution: tuple[int, int, int],
+        dir: Path,
+        endswith=None,
+        index_range=1000,
 ) -> Path:
     base_filename = f"{base}_{convert_prompt_to_filename(prompt, max_len=30)}_{seed}_{resolution[0]}x{resolution[1]}x{resolution[2]}"
     for i in range(index_range):
@@ -157,224 +167,52 @@ def get_unique_filename(
     )
 
 
-def seed_everething(seed: int):
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
+def seed_everething(seed: Union[int, List[int]], ):
+    global_seed = seed if isinstance(seed, int) else seed[0]
+    random.seed(global_seed)
+    np.random.seed(global_seed)
+    torch.manual_seed(global_seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed(global_seed)
     if torch.backends.mps.is_available():
-        torch.mps.manual_seed(seed)
+        torch.mps.manual_seed(global_seed)
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Load models from separate directories and run the pipeline."
-    )
-
-    # Directories
-    parser.add_argument(
-        "--ckpt_path",
-        type=str,
-        required=True,
-        help="Path to a safetensors file that contains all model parts.",
-    )
-    parser.add_argument(
-        "--output_path",
-        type=str,
-        default=None,
-        help="Path to the folder to save output video, if None will save in outputs/ directory.",
-    )
-    parser.add_argument("--seed", type=int, default="171198")
-
-    # Pipeline parameters
-    parser.add_argument(
-        "--num_inference_steps", type=int, default=40, help="Number of inference steps"
-    )
-    parser.add_argument(
-        "--num_images_per_prompt",
-        type=int,
-        default=1,
-        help="Number of images per prompt",
-    )
-    parser.add_argument(
-        "--guidance_scale",
-        type=float,
-        default=3,
-        help="Guidance scale.",
-    )
-    parser.add_argument(
-        "--stg_scale",
-        type=float,
-        default=1,
-        help="Spatiotemporal guidance scale. 0 to disable STG.",
-    )
-    parser.add_argument(
-        "--stg_rescale",
-        type=float,
-        default=0.7,
-        help="Spatiotemporal guidance rescaling scale. 1 to disable rescale.",
-    )
-    parser.add_argument(
-        "--stg_mode",
-        type=str,
-        default="attention_values",
-        help="Spatiotemporal guidance mode. "
-        "It can be one of 'attention_values' (default), 'attension_skip', 'residual', or 'transformer_block'.",
-    )
-    parser.add_argument(
-        "--stg_skip_layers",
-        type=str,
-        default="19",
-        help="Layers to block for spatiotemporal guidance. Comma separated list of integers.",
-    )
-    parser.add_argument(
-        "--image_cond_noise_scale",
-        type=float,
-        default=0.15,
-        help="Amount of noise to add to the conditioned image",
-    )
-    parser.add_argument(
-        "--height",
-        type=int,
-        default=480,
-        help="Height of the output video frames. Optional if an input image provided.",
-    )
-    parser.add_argument(
-        "--width",
-        type=int,
-        default=704,
-        help="Width of the output video frames. If None will infer from input image.",
-    )
-    parser.add_argument(
-        "--num_frames",
-        type=int,
-        default=121,
-        help="Number of frames to generate in the output video",
-    )
-    parser.add_argument(
-        "--frame_rate", type=int, default=25, help="Frame rate for the output video"
-    )
-    parser.add_argument(
-        "--device",
-        default=None,
-        help="Device to run inference on. If not specified, will automatically detect and use CUDA or MPS if available, else CPU.",
-    )
-    parser.add_argument(
-        "--precision",
-        choices=["bfloat16", "mixed_precision"],
-        default="bfloat16",
-        help="Sets the precision for the transformer and tokenizer. Default is bfloat16. If 'mixed_precision' is enabled, it moves to mixed-precision.",
-    )
-
-    # VAE noise augmentation
-    parser.add_argument(
-        "--decode_timestep",
-        type=float,
-        default=0.025,
-        help="Timestep for decoding noise",
-    )
-    parser.add_argument(
-        "--decode_noise_scale",
-        type=float,
-        default=0.0125,
-        help="Noise level for decoding noise",
-    )
-
-    # Prompts
-    parser.add_argument(
-        "--prompt",
-        type=str,
-        help="Text prompt to guide generation",
-    )
-    parser.add_argument(
-        "--negative_prompt",
-        type=str,
-        default="worst quality, inconsistent motion, blurry, jittery, distorted",
-        help="Negative prompt for undesired features",
-    )
-
-    parser.add_argument(
-        "--offload_to_cpu",
-        action="store_true",
-        help="Offloading unnecessary computations to CPU.",
-    )
-
-    parser.add_argument(
-        "--text_encoder_model_name_or_path",
-        type=str,
-        default="PixArt-alpha/PixArt-XL-2-1024-MS",
-        help="Local path or model identifier for both the tokenizer and text encoder. Defaults to pretrained model on Hugging Face.",
-    )
-
-    # Conditioning arguments
-    parser.add_argument(
-        "--conditioning_media_paths",
-        type=str,
-        nargs="*",
-        help="List of paths to conditioning media (images or videos). Each path will be used as a conditioning item.",
-    )
-    parser.add_argument(
-        "--conditioning_strengths",
-        type=float,
-        nargs="*",
-        help="List of conditioning strengths (between 0 and 1) for each conditioning item. Must match the number of conditioning items.",
-    )
-    parser.add_argument(
-        "--conditioning_start_frames",
-        type=int,
-        nargs="*",
-        help="List of frame indices where each conditioning item should be applied. Must match the number of conditioning items.",
-    )
-    parser.add_argument(
-        "--sampler",
-        type=str,
-        choices=["uniform", "linear-quadratic"],
-        default=None,
-        help="Sampler to use for noise scheduling. Can be either 'uniform' or 'linear-quadratic'. If not specified, uses the sampler from the checkpoint.",
-    )
-
-    # Prompt enhancement
-    parser.add_argument(
-        "--prompt_enhancement_words_threshold",
-        type=int,
-        default=50,
-        help="Enable prompt enhancement only if input prompt has fewer words than this threshold. Set to 0 to disable enhancement completely.",
-    )
-    parser.add_argument(
-        "--prompt_enhancer_image_caption_model_name_or_path",
-        type=str,
-        default="MiaoshouAI/Florence-2-large-PromptGen-v2.0",
-        help="Path to the image caption model",
-    )
-    parser.add_argument(
-        "--prompt_enhancer_llm_model_name_or_path",
-        type=str,
-        default="unsloth/Llama-3.2-3B-Instruct",
-        help="Path to the LLM model, default is Llama-3.2-3B-Instruct, but you can use other models like Llama-3.1-8B-Instruct, or other models supported by Hugging Face",
-    )
-
-    args = parser.parse_args()
-    logger.warning(f"Running generation with arguments: {args}")
+    args = get_args()
     infer(**vars(args))
 
 
 def create_ltx_video_pipeline(
-    ckpt_path: str,
-    precision: str,
-    text_encoder_model_name_or_path: str,
-    sampler: Optional[str] = None,
-    device: Optional[str] = None,
-    enhance_prompt: bool = False,
-    prompt_enhancer_image_caption_model_name_or_path: Optional[str] = None,
-    prompt_enhancer_llm_model_name_or_path: Optional[str] = None,
+        ckpt_path: str,
+        precision: str,
+        text_encoder_model_name_or_path: str,
+        sampler: Optional[str] = None,
+        device: Optional[str] = None,
+        offload_to_cpu: Optional[bool] = False,
+        enhance_prompt: bool = False,
+        prompt_enhancer_api: bool = False,
+        prompt_enhancer_image_caption_model_name_or_path: Optional[str] = None,
+        prompt_enhancer_llm_model_name_or_path: Optional[str] = None,
+        **kwargs,
 ) -> LTXVideoPipeline:
     ckpt_path = Path(ckpt_path)
     assert os.path.exists(
         ckpt_path
     ), f"Ckpt path provided (--ckpt_path) {ckpt_path} does not exist"
-    vae = CausalVideoAutoencoder.from_pretrained(ckpt_path)
-    transformer = Transformer3DModel.from_pretrained(ckpt_path)
+    vae = CausalVideoAutoencoder.from_pretrained(os.path.join(ckpt_path, 'ltx-video-2b-v0.9.5.safetensors'),
+                                                 torch_dtype=torch.bfloat16)
+    vae.enable_tiling(tile_sample_min_num_frames=64,
+                      tile_sample_stride_num_frames=48, )
+
+    transformer_type = kwargs.get("transformer_type", "diffusers")
+    if transformer_type == "q8_kernels":
+        base_model_dir = kwargs.get("transformer_path")
+    elif transformer_type == "diffusers":
+        base_model_dir = os.path.join(ckpt_path, 'ltx-video-2b-v0.9.5.safetensors')
+
+        # Load models
+    transformer = load_transformer(base_model_dir, transformer_type)
 
     # Use constructor if sampler is specified, otherwise use from_pretrained
     if sampler:
@@ -385,18 +223,14 @@ def create_ltx_video_pipeline(
         scheduler = RectifiedFlowScheduler.from_pretrained(ckpt_path)
 
     text_encoder = T5EncoderModel.from_pretrained(
-        text_encoder_model_name_or_path, subfolder="text_encoder"
+        text_encoder_model_name_or_path, subfolder="text_encoder", torch_dtype=precision,
     )
     patchifier = SymmetricPatchifier(patch_size=1)
     tokenizer = T5Tokenizer.from_pretrained(
         text_encoder_model_name_or_path, subfolder="tokenizer"
     )
 
-    transformer = transformer.to(device)
-    vae = vae.to(device)
-    text_encoder = text_encoder.to(device)
-
-    if enhance_prompt:
+    if enhance_prompt and not prompt_enhancer_api:
         prompt_enhancer_image_caption_model = AutoModelForCausalLM.from_pretrained(
             prompt_enhancer_image_caption_model_name_or_path, trust_remote_code=True
         )
@@ -410,17 +244,46 @@ def create_ltx_video_pipeline(
         prompt_enhancer_llm_tokenizer = AutoTokenizer.from_pretrained(
             prompt_enhancer_llm_model_name_or_path,
         )
+        prompt_enhancer_image_caption_model.requires_grad_(False)
+        prompt_enhancer_llm_model.requires_grad_(False)
     else:
         prompt_enhancer_image_caption_model = None
         prompt_enhancer_image_caption_processor = None
         prompt_enhancer_llm_model = None
         prompt_enhancer_llm_tokenizer = None
 
-    vae = vae.to(torch.bfloat16)
     if precision == "bfloat16" and transformer.dtype != torch.bfloat16:
         transformer = transformer.to(torch.bfloat16)
-    text_encoder = text_encoder.to(torch.bfloat16)
 
+    vae.requires_grad_(False)
+    text_encoder.requires_grad_(False)
+    transformer.requires_grad_(False)
+    # Use submodels for the pipeline
+    if transformer_type == "q8_kernels":
+        for b in transformer.transformer_blocks:
+            b.to(dtype=torch.float)
+
+        for n, m in transformer.transformer_blocks.named_parameters():
+            if "scale_shift_table" in n:
+                m.data = m.data.to(torch.bfloat16)
+        torch.cuda.synchronize()
+        # transformer.forward = make_dynamic_graphed_callable(transformer.forward)
+    else:
+        pass
+    if offload_to_cpu:
+        if enhance_prompt and not prompt_enhancer_api:
+            prompt_enhancer_image_caption_model, hook_0 = cpu_offload_with_hook(prompt_enhancer_image_caption_model,
+                                                                                device)
+            prompt_enhancer_llm_model, hook_1 = cpu_offload_with_hook(prompt_enhancer_llm_model, device,
+                                                                      prev_module_hook=hook_0)
+        else:
+            hook_1 = None
+        text_encoder, hook_2 = cpu_offload_with_hook(text_encoder, device, prev_module_hook=hook_1)
+        vae, hook_3 = cpu_offload_with_hook(vae, device, prev_module_hook=hook_2)
+    else:
+        transformer = transformer.to(device)
+        vae = vae.to(device=device)
+        text_encoder = text_encoder.to(device=device)
     # Use submodels for the pipeline
     submodel_dict = {
         "transformer": transformer,
@@ -436,42 +299,42 @@ def create_ltx_video_pipeline(
     }
 
     pipeline = LTXVideoPipeline(**submodel_dict)
-    pipeline = pipeline.to(device)
     return pipeline
 
 
 def infer(
-    ckpt_path: str,
-    output_path: Optional[str],
-    seed: int,
-    num_inference_steps: int,
-    num_images_per_prompt: int,
-    guidance_scale: float,
-    stg_scale: float,
-    stg_rescale: float,
-    stg_mode: str,
-    stg_skip_layers: str,
-    image_cond_noise_scale: float,
-    height: Optional[int],
-    width: Optional[int],
-    num_frames: int,
-    frame_rate: int,
-    precision: str,
-    decode_timestep: float,
-    decode_noise_scale: float,
-    prompt: str,
-    negative_prompt: str,
-    offload_to_cpu: bool,
-    text_encoder_model_name_or_path: str,
-    conditioning_media_paths: Optional[List[str]] = None,
-    conditioning_strengths: Optional[List[float]] = None,
-    conditioning_start_frames: Optional[List[int]] = None,
-    sampler: Optional[str] = None,
-    device: Optional[str] = None,
-    prompt_enhancement_words_threshold: int = 50,
-    prompt_enhancer_image_caption_model_name_or_path: str = "MiaoshouAI/Florence-2-large-PromptGen-v2.0",
-    prompt_enhancer_llm_model_name_or_path: str = "unsloth/Llama-3.2-3B-Instruct",
-    **kwargs,
+        ckpt_path: str,
+        output_path: Optional[str],
+        seed: Union[int, List[int]],
+        num_inference_steps: int,
+        num_images_per_prompt: int,
+        guidance_scale: float,
+        stg_scale: float,
+        stg_rescale: float,
+        stg_mode: str,
+        stg_skip_layers: str,
+        image_cond_noise_scale: float,
+        height: Optional[int],
+        width: Optional[int],
+        num_frames: int,
+        frame_rate: int,
+        precision: str,
+        decode_timestep: float,
+        decode_noise_scale: float,
+        prompt: Union[str, List[str]],
+        negative_prompt: str,
+        offload_to_cpu: bool,
+        text_encoder_model_name_or_path: str,
+        conditioning_media_paths: Optional[List[str]] = None,
+        conditioning_strengths: Optional[List[float]] = None,
+        conditioning_start_frames: Optional[List[int]] = None,
+        sampler: Optional[str] = None,
+        device: Optional[str] = None,
+        prompt_enhancement_words_threshold: int = 50,
+        prompt_enhancer_api: Optional[bool] = False,
+        prompt_enhancer_image_caption_model_name_or_path: str = "MiaoshouAI/Florence-2-large-PromptGen-v2.0",
+        prompt_enhancer_llm_model_name_or_path: str = "unsloth/Llama-3.2-3B-Instruct",
+        **kwargs,
 ):
     if kwargs.get("input_image_path", None):
         logger.warning(
@@ -492,7 +355,7 @@ def infer(
                 "`conditioning_start_frames` must also be provided"
             )
         if len(conditioning_media_paths) != len(conditioning_strengths) or len(
-            conditioning_media_paths
+                conditioning_media_paths
         ) != len(conditioning_start_frames):
             raise ValueError(
                 "`conditioning_media_paths`, `conditioning_strengths`, "
@@ -502,7 +365,7 @@ def infer(
             raise ValueError("All conditioning strengths must be between 0 and 1")
         if any(f < 0 or f >= num_frames for f in conditioning_start_frames):
             raise ValueError(
-                f"All conditioning start frames must be between 0 and {num_frames-1}"
+                f"All conditioning start frames must be between 0 and {num_frames - 1}"
             )
 
     seed_everething(seed)
@@ -531,11 +394,16 @@ def infer(
     logger.warning(
         f"Padded dimensions: {height_padded}x{width_padded}x{num_frames_padded}"
     )
+    if isinstance(prompt, List):
+        prompt_word_count = min(len(s.split()) for s in prompt)
+    elif isinstance(prompt, str):
+        prompt_word_count = len(prompt.split())
+    else:
+        prompt_word_count = 0
 
-    prompt_word_count = len(prompt.split())
     enhance_prompt = (
-        prompt_enhancement_words_threshold > 0
-        and prompt_word_count < prompt_enhancement_words_threshold
+            prompt_enhancement_words_threshold > 0
+            and prompt_word_count < prompt_enhancement_words_threshold
     )
 
     if prompt_enhancement_words_threshold > 0 and not enhance_prompt:
@@ -549,9 +417,12 @@ def infer(
         text_encoder_model_name_or_path=text_encoder_model_name_or_path,
         sampler=sampler,
         device=kwargs.get("device", get_device()),
+        offload_to_cpu=offload_to_cpu,
         enhance_prompt=enhance_prompt,
+        prompt_enhancer_api=prompt_enhancer_api,
         prompt_enhancer_image_caption_model_name_or_path=prompt_enhancer_image_caption_model_name_or_path,
         prompt_enhancer_llm_model_name_or_path=prompt_enhancer_llm_model_name_or_path,
+        **kwargs,
     )
 
     conditioning_items = (
@@ -591,7 +462,13 @@ def infer(
     }
 
     device = device or get_device()
-    generator = torch.Generator(device=device).manual_seed(seed)
+    if isinstance(seed, int):
+        generator = torch.Generator(device=device).manual_seed(seed)
+    else:
+        generator = [
+            torch.Generator(device=device).manual_seed(i)
+            for i in seed
+        ]
 
     images = pipeline(
         num_inference_steps=num_inference_steps,
@@ -620,6 +497,8 @@ def infer(
         offload_to_cpu=offload_to_cpu,
         device=device,
         enhance_prompt=enhance_prompt,
+        prompt_enhancer_api=prompt_enhancer_api,
+        **kwargs,
     ).images
 
     # Crop the padded images to the desired resolution and number of frames
@@ -639,13 +518,21 @@ def infer(
         video_np = (video_np * 255).astype(np.uint8)
         fps = frame_rate
         height, width = video_np.shape[1:3]
+        if isinstance(prompt, str):
+            prompt_str = prompt
+        elif isinstance(prompt, List):
+            prompt_str = prompt[i] if i < len(prompt) else prompt[-1]
+        if isinstance(seed, int):
+            seed_int = seed
+        elif isinstance(seed, List):
+            seed_int = seed[i] if i < len(seed) else seed[-1]
         # In case a single image is generated
         if video_np.shape[0] == 1:
             output_filename = get_unique_filename(
                 f"image_output_{i}",
                 ".png",
-                prompt=prompt,
-                seed=seed,
+                prompt=prompt_str,
+                seed=seed_int,
                 resolution=(height, width, num_frames),
                 dir=output_dir,
             )
@@ -654,8 +541,8 @@ def infer(
             output_filename = get_unique_filename(
                 f"video_output_{i}",
                 ".mp4",
-                prompt=prompt,
-                seed=seed,
+                prompt=prompt_str,
+                seed=seed_int,
                 resolution=(height, width, num_frames),
                 dir=output_dir,
             )
@@ -669,14 +556,14 @@ def infer(
 
 
 def prepare_conditioning(
-    conditioning_media_paths: List[str],
-    conditioning_strengths: List[float],
-    conditioning_start_frames: List[int],
-    height: int,
-    width: int,
-    num_frames: int,
-    padding: tuple[int, int, int, int],
-    pipeline: LTXVideoPipeline,
+        conditioning_media_paths: List[str],
+        conditioning_strengths: List[float],
+        conditioning_start_frames: List[int],
+        height: int,
+        width: int,
+        num_frames: int,
+        padding: tuple[int, int, int, int],
+        pipeline: LTXVideoPipeline,
 ) -> Optional[List[ConditioningItem]]:
     """Prepare conditioning items based on input media paths and their parameters.
 
@@ -695,7 +582,7 @@ def prepare_conditioning(
     """
     conditioning_items = []
     for path, strength, start_frame in zip(
-        conditioning_media_paths, conditioning_strengths, conditioning_start_frames
+            conditioning_media_paths, conditioning_strengths, conditioning_start_frames
     ):
         # Check if the path points to an image or video
         is_video = any(
