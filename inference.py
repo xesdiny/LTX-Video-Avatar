@@ -1,7 +1,5 @@
-import argparse
 import os
 import random
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -28,8 +26,6 @@ from ltx_video.models.autoencoders.causal_video_autoencoder import (
 from ltx_video.models.transformers.symmetric_patchifier import SymmetricPatchifier
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
 from ltx_video.pipelines.pipeline_ltx_video import ConditioningItem, LTXVideoPipeline
-from q8_kernels.models.LTXVideo import LTXTransformer3DModel
-from ltx_video.pipelines.pipeline_ltx_video import LTXVideoPipeline
 from ltx_video.schedulers.rf import RectifiedFlowScheduler
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
 from ltx_video.utils.torch_utils import get_device
@@ -39,7 +35,11 @@ MAX_WIDTH = 1280
 MAX_NUM_FRAMES = 257
 
 logger = logging.get_logger("LTX-Video")
-
+try:
+    from q8_kernels.models.LTXVideo import LTXTransformer3DModel
+except ModuleNotFoundError:
+    logger.warning("Not found Q8Kernels to efficient implementation of 8bit kernels.")
+    pass
 
 def get_total_gpu_memory():
     if torch.cuda.is_available():

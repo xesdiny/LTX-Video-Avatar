@@ -26,14 +26,20 @@ pip install -r requirements.txt
 requirements.txt 内容如下：
 ```txt
 accelerate==1.3.0
+av==14.2.0
 diffusers==0.32.0
+einops==0.8.0
+ffmpeg-python==0.2.0
 gradio==5.9.1
 gradio_client==1.5.2
 imageio==2.36.0
+imageio-ffmpeg==0.5.1
 numpy==1.26.4
 omegaconf==2.3.0
+openai==1.55.0
 Pillow==10.2.0
 safetensors==0.4.5
+sentencepiece==0.2.0
 transformers==4.48.3
 vllm==0.6.4.post1
 xformers==0.0.28.post3
