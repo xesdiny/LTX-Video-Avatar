@@ -32,6 +32,7 @@ einops==0.8.0
 ffmpeg-python==0.2.0
 gradio==5.9.1
 gradio_client==1.5.2
+httpx==0.27.2
 imageio==2.36.0
 imageio-ffmpeg==0.5.1
 numpy==1.26.4
@@ -42,7 +43,9 @@ safetensors==0.4.5
 sentencepiece==0.2.0
 transformers==4.48.3
 vllm==0.6.4.post1
+yunchang==0.6.0
 xformers==0.0.28.post3
+xfuser==0.4.0
 ```
 
 ## 3. 模型准备
