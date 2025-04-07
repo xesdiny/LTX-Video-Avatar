@@ -38,7 +38,7 @@ imageio-ffmpeg==0.5.1
 numpy==1.26.4
 omegaconf==2.3.0
 openai==1.55.0
-Pillow==10.2.0
+pillow>=10.4.0
 safetensors==0.4.5
 sentencepiece==0.2.0
 transformers==4.48.3

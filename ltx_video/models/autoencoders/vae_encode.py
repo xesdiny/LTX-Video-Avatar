@@ -98,10 +98,28 @@ def vae_decode(
     split_size: int = 1,
     vae_per_channel_normalize=False,
     timestep=None,
+    decode_timestep: float = 0.025,
+    decode_noise_scale: float = 0.0125,
 ) -> Tensor:
     is_video_shaped = latents.dim() == 5
     batch_size = latents.shape[0]
 
+    if vae.decoder.timestep_conditioning and timestep is None:
+        noise = torch.randn_like(latents)
+        if not isinstance(decode_timestep, list):
+            decode_timestep = [decode_timestep] * latents.shape[0]
+        if decode_noise_scale is None:
+            decode_noise_scale = decode_timestep
+        elif not isinstance(decode_noise_scale, list):
+            decode_noise_scale = [decode_noise_scale] * latents.shape[0]
+
+        timestep = torch.tensor(decode_timestep).to(latents.device)
+        decode_noise_scale = torch.tensor(decode_noise_scale).to(
+            latents.device
+        )[:, None, None, None, None]
+        latents = (
+                latents * (1 - decode_noise_scale) + noise * decode_noise_scale
+        )
     if is_video_shaped and not isinstance(
         vae, (VideoAutoencoder, CausalVideoAutoencoder)
     ):
