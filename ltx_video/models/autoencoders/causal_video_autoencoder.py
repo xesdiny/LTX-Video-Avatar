@@ -986,7 +986,7 @@ class SpaceToDepthDownsample(nn.Module):
         )
 
     def forward(self, x, causal: bool = True):
-        if self.stride[0] == 2:
+        if self.stride[0] == 2 and x.shape[2] % 2 == 1:
             x = torch.cat(
                 [x[:, :, :1, :, :], x], dim=2
             )  # duplicate first frames for padding
