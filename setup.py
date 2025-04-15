@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="ltx-video",
-    version="0.9.5",
+    version="0.9.6",
     author="LTX Team",
     author_email="ltx@example.com",
     description="LTX Video Generation Package",
