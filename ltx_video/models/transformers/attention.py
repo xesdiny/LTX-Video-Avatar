@@ -86,6 +86,8 @@ class BasicTransformerBlock(nn.Module):
         attention_bias: bool = False,
         only_cross_attention: bool = False,
         double_self_attention: bool = False,
+        audio_cross_attention: bool = False,
+        audio_cross_attention_dim: Optional[int] = None,
         upcast_attention: bool = False,
         norm_elementwise_affine: bool = True,
         adaptive_norm: str = "single_scale_shift",  # 'single_scale_shift', 'single_scale' or 'none'
@@ -157,10 +159,33 @@ class BasicTransformerBlock(nn.Module):
         else:
             self.attn2 = None
             self.attn2_norm = None
+        # 3. Cross-Attn audio
+        if audio_cross_attention_dim is not None and audio_cross_attention:
+            self.attn3 = Attention(
+                query_dim=dim,
+                cross_attention_dim=audio_cross_attention_dim,
+                heads=num_attention_heads,
+                dim_head=attention_head_dim,
+                dropout=dropout,
+                bias=attention_bias,
+                upcast_attention=upcast_attention,
+                out_bias=attention_out_bias,
+                use_tpu_flash_attention=use_tpu_flash_attention,
+                qk_norm=qk_norm,
+                use_rope=use_rope,
+            )  # is self-attn if encoder_hidden_states is none
+
+            if adaptive_norm == "none":
+                self.attn3_norm = make_norm_layer(
+                    dim, norm_eps, norm_elementwise_affine
+                )
+        else:
+            self.attn3 = None
+            self.attn3_norm = None
 
         self.norm2 = make_norm_layer(dim, norm_eps, norm_elementwise_affine)
 
-        # 3. Feed-forward
+        # 4. Feed-forward
         self.ff = FeedForward(
             dim,
             dropout=dropout,
@@ -202,6 +227,8 @@ class BasicTransformerBlock(nn.Module):
         attention_mask: Optional[torch.FloatTensor] = None,
         encoder_hidden_states: Optional[torch.FloatTensor] = None,
         encoder_attention_mask: Optional[torch.FloatTensor] = None,
+        audio_feature_embeds: Optional[torch.Tensor] = None,
+        audio_feature_attention_mask: Optional[torch.Tensor] = None,
         timestep: Optional[torch.LongTensor] = None,
         cross_attention_kwargs: Dict[str, Any] = None,
         class_labels: Optional[torch.LongTensor] = None,
@@ -270,7 +297,7 @@ class BasicTransformerBlock(nn.Module):
         if hidden_states.ndim == 4:
             hidden_states = hidden_states.squeeze(1)
 
-        # 3. Cross-Attention
+        # 3. Cross-Attention text emb
         if self.attn2 is not None:
             if self.adaptive_norm == "none":
                 attn_input = self.attn2_norm(hidden_states)
@@ -285,7 +312,22 @@ class BasicTransformerBlock(nn.Module):
             )
             hidden_states = attn_output + hidden_states
 
-        # 4. Feed-forward
+        # 3. Cross-Attention audio
+        if self.attn3 is not None and audio_feature_embeds is not None:
+            if self.adaptive_norm == "none":
+                attn_input = self.attn3_norm(hidden_states)
+            else:
+                attn_input = hidden_states
+            attn_output = self.attn3(
+                attn_input,
+                freqs_cis=freqs_cis,
+                encoder_hidden_states=audio_feature_embeds,
+                attention_mask=audio_feature_attention_mask,
+                **cross_attention_kwargs,
+            )
+            hidden_states = attn_output + hidden_states
+
+        # 5. Feed-forward
         norm_hidden_states = self.norm2(hidden_states)
         if self.adaptive_norm == "single_scale_shift":
             norm_hidden_states = norm_hidden_states * (1 + scale_mlp) + shift_mlp

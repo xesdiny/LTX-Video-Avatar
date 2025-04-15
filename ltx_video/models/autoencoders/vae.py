@@ -497,6 +497,8 @@ class AutoencoderKLWrapper(ModelMixin, ConfigMixin):
 
         row = []
         for i in tqdm(range(0, num_frames, self.tile_sample_stride_num_frames), desc="Processing Frame tiles"):
+            if i >960:
+                print()
             tile = x[:, :, i : i + self.tile_sample_min_num_frames + 1, :, :]
             if self.use_tiling and (height > self.tile_sample_min_height or width > self.tile_sample_min_width):
                 tile = self.tiled_encode(tile)

@@ -27,6 +27,7 @@ from ltx_video.models.transformers.symmetric_patchifier import SymmetricPatchifi
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
 from ltx_video.pipelines.pipeline_ltx_video import ConditioningItem, LTXVideoPipeline
 from ltx_video.schedulers.rf import RectifiedFlowScheduler
+from ltx_video.utils.audio_utils import MemoProcessAudio
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
 from ltx_video.utils.torch_utils import get_device
 
@@ -194,13 +195,15 @@ def create_ltx_video_pipeline(
         prompt_enhancer_api: bool = False,
         prompt_enhancer_image_caption_model_name_or_path: Optional[str] = None,
         prompt_enhancer_llm_model_name_or_path: Optional[str] = None,
+        wav2vec_model_path: Optional[str] = None,
+        audio_proj_path: Optional[str] = None,
         **kwargs,
 ) -> LTXVideoPipeline:
     ckpt_path = Path(ckpt_path)
     assert os.path.exists(
         ckpt_path
     ), f"Ckpt path provided (--ckpt_path) {ckpt_path} does not exist"
-    vae = CausalVideoAutoencoder.from_pretrained(os.path.join(ckpt_path, 'ltx-video-2b-v0.9.5.safetensors'),
+    vae = CausalVideoAutoencoder.from_pretrained(os.path.join(ckpt_path, 'ltx-video-2b-v0.9.6.safetensors'),
                                                  torch_dtype=torch.bfloat16)
     vae.enable_tiling(tile_sample_min_num_frames=64,
                       tile_sample_stride_num_frames=48, )
@@ -209,7 +212,7 @@ def create_ltx_video_pipeline(
     if transformer_type == "q8_kernels":
         base_model_dir = kwargs.get("transformer_path")
     elif transformer_type == "diffusers":
-        base_model_dir = os.path.join(ckpt_path, 'ltx-video-2b-v0.9.5.safetensors')
+        base_model_dir = os.path.join(ckpt_path, 'ltx-video-2b-v0.9.6.safetensors')
 
         # Load models
     transformer = load_transformer(base_model_dir, transformer_type)
@@ -255,6 +258,13 @@ def create_ltx_video_pipeline(
     if precision == "bfloat16" and transformer.dtype != torch.bfloat16:
         transformer = transformer.to(torch.bfloat16)
 
+    if wav2vec_model_path is not None and audio_proj_path is not None:
+        audio_encoder = MemoProcessAudio(wav2vec_model_path,
+                                         vocal_separator_model=None,
+                                         wav2vec_proj_model=audio_proj_path,
+                                         device=device)
+    else:
+        audio_encoder = None
     vae.requires_grad_(False)
     text_encoder.requires_grad_(False)
     transformer.requires_grad_(False)
@@ -288,6 +298,7 @@ def create_ltx_video_pipeline(
     submodel_dict = {
         "transformer": transformer,
         "patchifier": patchifier,
+        "audio_encoder": audio_encoder,
         "text_encoder": text_encoder,
         "tokenizer": tokenizer,
         "scheduler": scheduler,
@@ -303,38 +314,41 @@ def create_ltx_video_pipeline(
 
 
 def infer(
-        ckpt_path: str,
-        output_path: Optional[str],
-        seed: Union[int, List[int]],
-        num_inference_steps: int,
-        num_images_per_prompt: int,
-        guidance_scale: float,
-        stg_scale: float,
-        stg_rescale: float,
-        stg_mode: str,
-        stg_skip_layers: str,
-        image_cond_noise_scale: float,
-        height: Optional[int],
-        width: Optional[int],
-        num_frames: int,
-        frame_rate: int,
-        precision: str,
-        decode_timestep: float,
-        decode_noise_scale: float,
-        prompt: Union[str, List[str]],
-        negative_prompt: str,
-        offload_to_cpu: bool,
-        text_encoder_model_name_or_path: str,
-        conditioning_media_paths: Optional[List[str]] = None,
-        conditioning_strengths: Optional[List[float]] = None,
-        conditioning_start_frames: Optional[List[int]] = None,
-        sampler: Optional[str] = None,
-        device: Optional[str] = None,
-        prompt_enhancement_words_threshold: int = 50,
-        prompt_enhancer_api: Optional[bool] = False,
-        prompt_enhancer_image_caption_model_name_or_path: str = "MiaoshouAI/Florence-2-large-PromptGen-v2.0",
-        prompt_enhancer_llm_model_name_or_path: str = "unsloth/Llama-3.2-3B-Instruct",
-        **kwargs,
+    ckpt_path: str,
+    output_path: Optional[str],
+    seed: Union[int, List[int]],
+    num_inference_steps: int,
+    num_images_per_prompt: int,
+    guidance_scale: float,
+    stg_scale: float,
+    stg_rescale: float,
+    stg_mode: str,
+    stg_skip_layers: str,
+    image_cond_noise_scale: float,
+    height: Optional[int],
+    width: Optional[int],
+    num_frames: int,
+    frame_rate: int,
+    precision: str,
+    decode_timestep: float,
+    decode_noise_scale: float,
+    prompt: Union[str, List[str]],
+    negative_prompt: str,
+    offload_to_cpu: bool,
+    text_encoder_model_name_or_path: str,
+    wav_path: Union[str, List[str]] = None,
+    conditioning_media_paths: Optional[List[str]] = None,
+    conditioning_strengths: Optional[List[float]] = None,
+    conditioning_start_frames: Optional[List[int]] = None,
+    sampler: Optional[str] = None,
+    device: Optional[str] = None,
+    prompt_enhancement_words_threshold: int = 50,
+    prompt_enhancer_api: Optional[bool] = False,
+    prompt_enhancer_image_caption_model_name_or_path: str = "MiaoshouAI/Florence-2-large-PromptGen-v2.0",
+    prompt_enhancer_llm_model_name_or_path: str = "unsloth/Llama-3.2-3B-Instruct",
+    wav2vec_model_path: str = "facebook/wav2vec2-base-960h",
+    audio_proj_path: str = None,
+    **kwargs,
 ):
     if kwargs.get("input_image_path", None):
         logger.warning(
@@ -355,7 +369,7 @@ def infer(
                 "`conditioning_start_frames` must also be provided"
             )
         if len(conditioning_media_paths) != len(conditioning_strengths) or len(
-                conditioning_media_paths
+            conditioning_media_paths
         ) != len(conditioning_start_frames):
             raise ValueError(
                 "`conditioning_media_paths`, `conditioning_strengths`, "
@@ -422,6 +436,8 @@ def infer(
         prompt_enhancer_api=prompt_enhancer_api,
         prompt_enhancer_image_caption_model_name_or_path=prompt_enhancer_image_caption_model_name_or_path,
         prompt_enhancer_llm_model_name_or_path=prompt_enhancer_llm_model_name_or_path,
+        wav2vec_model_path=wav2vec_model_path,
+        audio_proj_path=audio_proj_path,
         **kwargs,
     )
 
@@ -459,6 +475,11 @@ def infer(
         "prompt_attention_mask": None,
         "negative_prompt": negative_prompt,
         "negative_prompt_attention_mask": None,
+        "wav_path": wav_path,
+        # "audio_feature_embeds": audio_adapter_features,
+        # "audio_feature_attention_mask": None,
+        # "emtpy_audio_feature_embeds": emtpy_audio_adapter_features,
+        # "emtpy_audio_feature_attention_mask": None,
     }
 
     device = device or get_device()
