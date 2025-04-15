@@ -23,6 +23,20 @@ def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         help="Local path or model identifier for both the tokenizer and text encoder. Defaults to pretrained model on Hugging Face.",
     )
 
+    parser.add_argument(
+        "--wav2vec_model_path",
+        type=str,
+        default="facebook/wav2vec2-base-960h",
+        help="Local path or model identifier for the audio feature. Defaults to pretrained model on Hugging Face.",
+    )
+
+    parser.add_argument(
+        "--audio_proj_path",
+        type=str,
+        default=None,
+        help="Local path or model identifier for wav2vec. Defaults to pretrained model  memoavatar/memo  in `audio_proj` file on Hugging Face.",
+    )
+
     # Prompt enhancement
     parser.add_argument(
         "--prompt_enhancer_image_caption_model_name_or_path",
@@ -206,6 +220,13 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
         help="Sampler to use for noise scheduling. Can be either 'uniform' or 'linear-quadratic'. If not specified, uses the sampler from the checkpoint.",
     )
 
+    # audio arguments
+    parser.add_argument(
+        "--wav_path",
+        type=str,
+        nargs="*",
+        help="Wav file to align lip.",
+    )
     return parser
 
 

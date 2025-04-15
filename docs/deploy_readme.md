@@ -63,6 +63,30 @@ export HF_ENDPOINT=https://hf-mirror.com
 # 下载模型文件
 ./hfd.sh Lightricks/LTX-Video
 ./hfd.sh PixArt-alpha/PixArt-XL-2-1024-MS
+./hfd.sh facebook/wav2vec2-base-960h
+
+
+# 攜帶Audio嵌入版本
+## DiT 權重
+cd LTX-Video
+wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/ltx-video-2b-v0.9.6.safetensors
+wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/ltx-video-2b-v0.9.6.safetensors
+wget https://tc-nj-speech-pri-cdn.mobvoi.com/avatar/ltx_video/weight/ltx-video-2b-v0.9.6.safetensors
+cd ..
+
+## 特征適配器
+mkdir audio_proj
+cd audio_proj
+wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/memo/audio_proj/config.json
+wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
+
+wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/memo/audio_proj/config.json
+wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
+
+wget https://tc-nj-speech-pri-cdn.mobvoi.com//avatar/ltx_video/weight/memo/audio_proj/config.json
+wget https://tc-nj-speech-pri-cdn.mobvoi.com//avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
+
+cd ..
 
 # 增强prompt 需要下载模型文件
 ./hfd.sh NousResearch/Meta-Llama-3-8B-Instruct
@@ -72,7 +96,7 @@ export HF_ENDPOINT=https://hf-mirror.com
 2. 准备示例资源：
 ```bash
 mkdir -p assets/examples
-# 放置测试图片和提示词文件
+# 放置测试图片,提示词文件,16K音頻切片
 ```
 
 ## 4. 配置文件
@@ -83,6 +107,8 @@ mkdir -p assets/examples
 ckpt_path: "checkpoints/LTX-Video"
 precision: "bfloat16"
 text_encoder_model_name_or_path: "checkpoints/PixArt-XL-2-1024-MS"
+wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
+audio_proj_path: "checkpoints/audio_proj"
 sampler: null
 offload_to_cpu: true
 prompt_enhancer_api: false
@@ -101,20 +127,24 @@ transformer_type: "diffusers"
 ```bash
 EX_PROMPT=`cat assets/examples/20250313-202115-1.txt`
 EX_IMG_PATH=assets/examples/20250313-202115-1.jpg
-
+EX_AUDIO_PATH=assets/examples/candy.wav
 python inference.py \
     --ckpt_path checkpoints/LTX-Video \
     --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
+    --wav2vec_model_path checkpoints/wav2vec2-base-960h \
+    --audio_proj_path checkpoints/audio_proj \
     --conditioning_media_paths $EX_IMG_PATH \
     --conditioning_start_frames 0 \
     --prompt "$EX_PROMPT" \
+    --wav_path $EX_AUDIO_PATH \
     --num_frames 49 \
     --frame_rate 25 \
     --width 768 \
     --height 512
 ```
 
-#### 分布式推理（3卡并行）
+#### 分布式推理
+##### 無音頻（3卡并行）
 ```bash
 torchrun --nproc_per_node=3 inference_parallel.py \
     --ckpt_path checkpoints/LTX-Video \
@@ -127,6 +157,9 @@ torchrun --nproc_per_node=3 inference_parallel.py \
     --width 768 \
     --height 512
 ```
+
+##### 包含音頻模塊（4卡并行）
+暫未調試完成
 
 ### 5.2 在线服务
 

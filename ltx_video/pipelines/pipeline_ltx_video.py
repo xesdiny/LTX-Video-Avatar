@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from diffusers.image_processor import VaeImageProcessor
@@ -35,6 +36,7 @@ from ltx_video.models.autoencoders.vae_encode import (
 from ltx_video.models.transformers.symmetric_patchifier import Patchifier
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
 from ltx_video.schedulers.rf import TimestepShifter, RectifiedFlowScheduler
+from ltx_video.utils.audio_utils import MemoProcessAudio
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
 from ltx_video.utils.prompt_enhance_utils import generate_cinematic_prompt, generate_cinematic_prompt_by_api
 
@@ -229,6 +231,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         self,
         tokenizer: T5Tokenizer,
         text_encoder: T5EncoderModel,
+        audio_encoder: MemoProcessAudio,
         vae: Union[AutoencoderKL, CausalVideoAutoencoder],
         transformer: Transformer3DModel,
         scheduler: Union[DPMSolverMultistepScheduler, RectifiedFlowScheduler],
@@ -243,6 +246,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         self.register_modules(
             tokenizer=tokenizer,
             text_encoder=text_encoder,
+            audio_encoder=audio_encoder,
             vae=vae,
             transformer=transformer,
             scheduler=scheduler,
@@ -265,6 +269,49 @@ class LTXVideoPipeline(DiffusionPipeline):
         else:
             masked_feature = emb * mask[:, None, :, None]
             return masked_feature, emb.shape[2]
+
+
+    def generate_audio_cross_attention_mask(self, latent_shape: torch.Size,
+                                                  audio_adapter_features_shape: torch.Size,
+                                                  window_size: int = 8,
+                                                  stride: int = 8,
+                                                  first_frame_value: int =0):
+        assert (audio_adapter_features_shape[1] - 1) % 8 == 0
+        # 获取 latents_frames 和 pix_frames
+        latents_frames = latent_shape[2]
+        pix_frames = audio_adapter_features_shape[1]
+
+        # 初始化注意力掩码矩阵
+        attention_mask = torch.zeros((latents_frames, pix_frames), dtype=torch.int)
+
+        # 特殊处理第 0 帧
+        attention_mask[0, 0] = first_frame_value  # 第 0 帧的掩码为 [1, 0, 0, ..., 0]
+
+        # 填充其他帧的掩码
+        for i in range(1, latents_frames):
+            start = (i - 1) * stride + 1  # 从第 1 帧开始，步幅为 stride
+            end = start + window_size
+            if end > pix_frames:
+                end = pix_frames
+            attention_mask[i, start:end] = 1
+
+        # 扩展 attention_mask 到目标形状
+        batch_size = latent_shape[0]
+        height = latent_shape[3]
+        width = latent_shape[4]
+        context_len = audio_adapter_features_shape[2]
+
+        # 扩展 latents_frames 和 pix_frames 维度
+        attention_mask_expanded = attention_mask.unsqueeze(0)  # [1, latents_frames, pix_frames]
+
+        # 重复 height * width 和 context_len 维度
+        attention_mask_expanded = attention_mask_expanded.repeat(batch_size, height * width, context_len)
+
+        # 最终形状为 [batch_size,  latents_frames * height * width, pix_frames * context_len]
+        attention_mask_final = attention_mask_expanded.view(batch_size, latents_frames * height * width,
+                                                            pix_frames * context_len)
+
+        return attention_mask_final
 
     # Adapted from diffusers.pipelines.deepfloyd_if.pipeline_if.encode_prompt
     def encode_prompt(
@@ -439,6 +486,159 @@ class LTXVideoPipeline(DiffusionPipeline):
             negative_prompt_attention_mask,
         )
 
+    def encode_wav2vec(self,
+        wav_paths: Union[str, List[str]],
+        latent_shape: Union[Tuple,torch.Size],
+        do_classifier_free_guidance: bool = True,
+        emtpy_wav_path: str = None,
+        num_images_per_prompt: int = 1,
+        device: Optional[torch.device] = None,
+        audio_feature_embeds: Optional[torch.Tensor] = None,
+        audio_feature_attention_mask: Optional[torch.Tensor] = None,
+        emtpy_audio_feature_embeds: Optional[torch.Tensor] = None,
+        emtpy_audio_feature_attention_mask: Optional[torch.Tensor] = None,
+        frame_rate:float = 25.0,
+        audio_num_frames: int = 49,
+        **kwargs,
+    ):
+        if wav_paths is None and audio_feature_embeds is None:
+            return (None,None,None,None)
+        if "mask_feature" in kwargs:
+            deprecation_message = "The use of `mask_feature` is deprecated. It is no longer used in any computation and that doesn't affect the end results. It will be removed in a future version."
+            deprecate("mask_feature", "1.0.0", deprecation_message, standard_warn=False)
+
+        if device is None:
+            device = self._execution_device
+
+        if wav_paths is not None and isinstance(wav_paths, str):
+            batch_size = 1
+            wav_paths = [wav_paths]
+        elif wav_paths is not None and isinstance(wav_paths, list):
+            batch_size = len(wav_paths)
+        else:
+            batch_size = audio_feature_embeds.shape[0]
+
+
+        if audio_feature_embeds is None:
+            assert (
+                self.audio_encoder is not None and self.audio_encoder.audio_proj is not None
+            ), "You should provide either audio_feature_embeds or self.audio_encoder should not be None,"
+            audio_feature_embeds = torch.zeros([batch_size,
+                                                audio_num_frames,
+                                                self.audio_encoder.audio_proj.context_tokens,
+                                                self.audio_encoder.audio_proj.output_dim])
+            for i,wav_path in enumerate(wav_paths):
+                audio_emb, emb_length = self.audio_encoder(wav_path,
+                                                           fps=frame_rate,
+                                                           speech_np_array=None,
+                                                           sample_rate=16000,
+                                                           num_generated_frames_per_clip=self.video_scale_factor,
+                                                           do_vocal_separator=None,
+                                                           do_proj_adapter=True,
+                                                           concat_surrounding_frames=True,
+                                    )
+                if emb_length != audio_num_frames:
+                    logger.warning(f'wav file: {wav_path} wav2vec feature len: {emb_length}!= {audio_num_frames},be clipped.')
+                    audio_emb = audio_emb[:audio_num_frames,...]
+                audio_feature_embeds[i] = audio_emb
+
+        if audio_feature_attention_mask is None:
+            assert isinstance(audio_feature_embeds, torch.Tensor)
+            wav2vec_shape = audio_feature_embeds.shape
+            # [b,1,latent_num_frames*latent_height*latent_width,num_frames]
+            audio_feature_attention_mask = self.generate_audio_cross_attention_mask(latent_shape, wav2vec_shape,
+                                                                                    self.video_scale_factor,
+                                                                                    self.video_scale_factor)
+
+        if self.transformer is not None:
+            dtype = self.transformer.dtype
+        else:
+            dtype = None
+
+        bs_embed, seq_len, context_len, _ = audio_feature_embeds.shape
+        # duplicate text embeddings and attention mask for each generation per prompt, using mps friendly method
+        audio_feature_embeds = audio_feature_embeds.repeat(1, num_images_per_prompt, 1, 1)
+        audio_feature_embeds = audio_feature_embeds.view(
+            bs_embed * num_images_per_prompt, seq_len * context_len, -1
+        )
+        _, latents_len, audio_flatten_len = audio_feature_attention_mask.shape
+        audio_feature_attention_mask = audio_feature_attention_mask.repeat(1, num_images_per_prompt, 1)
+        audio_feature_attention_mask = audio_feature_attention_mask.view(
+            bs_embed * num_images_per_prompt,
+            latents_len,
+            audio_flatten_len,
+        )
+        audio_feature_embeds = audio_feature_embeds.to(dtype=dtype, device=device)
+        audio_feature_attention_mask = audio_feature_attention_mask.to(dtype=dtype, device=device)
+
+        # get unconditional embeddings for classifier free guidance
+        if do_classifier_free_guidance and emtpy_audio_feature_embeds is None:
+            if emtpy_wav_path is not None:
+                emtpy_audio_emb, emtpy_emb_length = self.audio_encoder(emtpy_wav_path,
+                                   fps=frame_rate,
+                                   speech_np_array=None,
+                                   sample_rate=16000,
+                                   num_generated_frames_per_clip=self.video_scale_factor,
+                                   do_vocal_separator=None,
+                                   do_proj_adapter=True,
+                                   concat_surrounding_frames=True,
+                                   )
+            else:
+                duration = 60  # 持续时间（秒）
+                sample_rate = 16000  # 采样率
+                num_samples = duration * sample_rate  # 总采样点数
+                audio_data = np.zeros(num_samples, dtype=np.float32)
+                emtpy_audio_emb, emtpy_emb_length = self.audio_encoder(None,
+                                                                       fps=frame_rate,
+                                                                       speech_np_array=audio_data,
+                                                                       sample_rate=sample_rate,
+                                                                       num_generated_frames_per_clip=self.video_scale_factor,
+                                                                       do_vocal_separator=None,
+                                                                       do_proj_adapter=True,
+                                                                       concat_surrounding_frames=True,
+                                                                       )
+                emtpy_audio_emb = emtpy_audio_emb[:audio_num_frames, ...]
+            emtpy_audio_feature_embeds = emtpy_audio_emb.unsqueeze(0) * batch_size
+
+        if emtpy_audio_feature_attention_mask is None:
+            assert isinstance(emtpy_audio_feature_embeds, torch.Tensor)
+            wav2vec_shape = emtpy_audio_feature_embeds.shape
+            # [b,1,latent_num_frames*latent_height*latent_width,num_frames]
+            emtpy_audio_feature_attention_mask = self.generate_audio_cross_attention_mask(latent_shape, wav2vec_shape,
+                                                                                    self.video_scale_factor,
+                                                                                    self.video_scale_factor)
+
+
+        if do_classifier_free_guidance:
+            # duplicate unconditional embeddings for each generation per prompt, using mps friendly method
+            seq_len = emtpy_audio_feature_embeds.shape[1]
+
+            emtpy_audio_feature_embeds = emtpy_audio_feature_embeds.repeat(
+                1, num_images_per_prompt, 1, 1
+            )
+            emtpy_audio_feature_embeds = emtpy_audio_feature_embeds.view(
+                bs_embed * num_images_per_prompt, seq_len * context_len, -1
+            )
+            _,  latents_len, audio_flatten_len = emtpy_audio_feature_attention_mask.shape
+            emtpy_audio_feature_attention_mask = emtpy_audio_feature_attention_mask.repeat(1, num_images_per_prompt, 1)
+            emtpy_audio_feature_attention_mask = emtpy_audio_feature_attention_mask.view(
+                bs_embed * num_images_per_prompt,
+                latents_len,
+                audio_flatten_len,
+            )
+            emtpy_audio_feature_embeds = emtpy_audio_feature_embeds.to(dtype=dtype, device=device)
+            emtpy_audio_feature_attention_mask = emtpy_audio_feature_attention_mask.to(dtype=dtype, device=device)
+        else:
+            emtpy_audio_feature_embeds = None
+            emtpy_audio_feature_attention_mask = None
+
+        return (
+            audio_feature_embeds,
+            audio_feature_attention_mask,
+            emtpy_audio_feature_embeds,
+            emtpy_audio_feature_attention_mask,
+        )
+
     # Copied from diffusers.pipelines.stable_diffusion.pipeline_stable_diffusion.StableDiffusionPipeline.prepare_extra_step_kwargs
     def prepare_extra_step_kwargs(self, generator, eta):
         # prepare extra kwargs for the scheduler step, since not all schedulers have the same signature
@@ -472,6 +672,12 @@ class LTXVideoPipeline(DiffusionPipeline):
         prompt_attention_mask=None,
         negative_prompt_attention_mask=None,
         enhance_prompt=False,
+        wav_path=None,
+        emtpy_wav_path=None,
+        audio_feature_embeds=None,
+        audio_feature_attention_mask=None,
+        emtpy_audio_feature_embeds=None,
+        emtpy_audio_feature_attention_mask=None,
         prompt_enhancer_api=False,
         prompt_enhancer_image_caption_model_openapi_url=None,
         prompt_enhancer_image_caption_model_openapi_key=None,
@@ -677,9 +883,12 @@ class LTXVideoPipeline(DiffusionPipeline):
         frame_rate: float,
         prompt: Union[str, List[str]] = None,
         negative_prompt: str = "",
+        wav_path: Union[str, List[str]] = None,
+        emtpy_wav_path: str = None,
         num_inference_steps: int = 20,
         timesteps: List[int] = None,
         guidance_scale: float = 4.5,
+        audio_guidance_scale: float = 4.5,
         skip_layer_strategy: Optional[SkipLayerStrategy] = None,
         skip_block_list: Optional[List[int]] = None,
         stg_scale: float = 1.0,
@@ -693,12 +902,16 @@ class LTXVideoPipeline(DiffusionPipeline):
         prompt_attention_mask: Optional[torch.FloatTensor] = None,
         negative_prompt_embeds: Optional[torch.FloatTensor] = None,
         negative_prompt_attention_mask: Optional[torch.FloatTensor] = None,
+        audio_feature_embeds: Optional[torch.Tensor] = None,
+        audio_feature_attention_mask: Optional[torch.Tensor] = None,
+        emtpy_audio_feature_embeds: Optional[torch.Tensor] = None,
+        emtpy_audio_feature_attention_mask: Optional[torch.Tensor] = None,
         output_type: Optional[str] = "pil",
         return_dict: bool = True,
         callback_on_step_end: Optional[Callable[[int, int, Dict], None]] = None,
         conditioning_items: Optional[List[ConditioningItem]] = None,
         decode_timestep: Union[List[float], float] = 0.0,
-        decode_noise_scale: Optional[List[float]] = None,
+        decode_noise_scale: Optional[Union[List[float],float]] = None,
         mixed_precision: bool = False,
         offload_to_cpu: bool = False,
         enhance_prompt: bool = False,
@@ -798,6 +1011,12 @@ class LTXVideoPipeline(DiffusionPipeline):
             prompt_attention_mask,
             negative_prompt_attention_mask,
             enhance_prompt,
+            wav_path,
+            emtpy_wav_path,
+            audio_feature_embeds,
+            audio_feature_attention_mask,
+            emtpy_audio_feature_embeds,
+            emtpy_audio_feature_attention_mask,
             prompt_enhancer_api,
             kwargs.get("prompt_enhancer_image_caption_model_openapi_url", None),
             kwargs.get("prompt_enhancer_image_caption_model_openapi_key", None),
@@ -838,17 +1057,19 @@ class LTXVideoPipeline(DiffusionPipeline):
         # corresponds to doing no classifier free guidance.
         do_classifier_free_guidance = guidance_scale > 1.0
         do_spatio_temporal_guidance = stg_scale > 0.0
-
+        do_audio_cfg = True if wav_path is not None or audio_feature_embeds is not None else False
         num_conds = 1
         if do_classifier_free_guidance:
             num_conds += 1
+            if do_audio_cfg:
+                num_conds += 1
         if do_spatio_temporal_guidance:
             num_conds += 1
 
         skip_layer_mask = None
         if do_spatio_temporal_guidance:
             skip_layer_mask = self.transformer.create_skip_layer_mask(
-                batch_size, num_conds, 2, skip_block_list
+                batch_size, num_conds, num_conds-1, skip_block_list
             ).to(self._execution_device)
 
         if enhance_prompt:
@@ -885,7 +1106,6 @@ class LTXVideoPipeline(DiffusionPipeline):
                 )
 
         # 3. Encode input prompt
-
         (
             prompt_embeds,
             prompt_attention_mask,
@@ -915,6 +1135,11 @@ class LTXVideoPipeline(DiffusionPipeline):
             )
             prompt_attention_mask_batch = torch.cat(
                 [negative_prompt_attention_mask, prompt_attention_mask], dim=0
+            )
+        if do_audio_cfg:
+            prompt_embeds_batch = torch.cat([prompt_embeds_batch, prompt_embeds], dim=0)
+            prompt_attention_mask_batch = torch.cat(
+                [prompt_attention_mask_batch, prompt_attention_mask], dim=0
             )
         if do_spatio_temporal_guidance:
             prompt_embeds_batch = torch.cat([prompt_embeds_batch, prompt_embeds], dim=0)
@@ -978,6 +1203,49 @@ class LTXVideoPipeline(DiffusionPipeline):
         fractional_coords = pixel_coords.to(torch.float32)
         fractional_coords[:, 0] = fractional_coords[:, 0] * (1.0 / frame_rate)
 
+        (audio_feature_embeds,
+         audio_feature_attention_mask,
+         emtpy_audio_feature_embeds,
+         emtpy_audio_feature_attention_mask
+         ) = self.encode_wav2vec(wav_paths=wav_path,
+                                 latent_shape=latent_shape,
+                                 do_classifier_free_guidance=do_classifier_free_guidance,
+                                 emtpy_wav_path=emtpy_wav_path,
+                                 num_images_per_prompt=num_images_per_prompt,
+                                 device=device,
+                                 audio_feature_embeds=audio_feature_embeds,
+                                 audio_feature_attention_mask=audio_feature_attention_mask,
+                                 emtpy_audio_feature_embeds=emtpy_audio_feature_embeds,
+                                 emtpy_audio_feature_attention_mask=emtpy_audio_feature_attention_mask,
+                                 frame_rate=frame_rate,
+                                 audio_num_frames=num_frames)
+        # Prepare wav2vec cross-attn mask
+        if audio_feature_embeds is not None:
+            audio_feature_embeds_batch = audio_feature_embeds
+            audio_feature_attention_mask_batch = audio_feature_attention_mask
+            if do_classifier_free_guidance:
+                audio_feature_embeds_batch = torch.cat(
+                    [emtpy_audio_feature_embeds,
+                     emtpy_audio_feature_embeds,
+                     audio_feature_embeds], dim=0
+                )
+                audio_feature_attention_mask_batch = torch.cat(
+                    [emtpy_audio_feature_attention_mask,
+                     emtpy_audio_feature_attention_mask,
+                     audio_feature_attention_mask], dim=0
+                )
+            if do_spatio_temporal_guidance:
+                audio_feature_embeds_batch = torch.cat([audio_feature_embeds_batch, audio_feature_embeds], dim=0)
+                audio_feature_attention_mask_batch = torch.cat(
+                    [
+                        audio_feature_attention_mask_batch,
+                        audio_feature_attention_mask,
+                    ],
+                    dim=0,
+                )
+        else:
+            audio_feature_embeds_batch = None
+            audio_feature_attention_mask_batch =None
         # 5. Prepare timesteps
         retrieve_timesteps_kwargs = {}
         if isinstance(self.scheduler, TimestepShifter):
@@ -1066,13 +1334,15 @@ class LTXVideoPipeline(DiffusionPipeline):
 
                 # predict noise model_output
                 with context_manager:
-                    noise_pred = self.transformer(
+                    noise_pred_batch = self.transformer(
                         latent_model_input.to(self.transformer.dtype),
                         indices_grid=fractional_coords,
                         encoder_hidden_states=prompt_embeds_batch.to(
                             self.transformer.dtype
                         ),
                         encoder_attention_mask=prompt_attention_mask_batch,
+                        audio_feature_embeds=audio_feature_embeds_batch,
+                        audio_feature_attention_mask=audio_feature_attention_mask_batch,
                         timestep=current_timestep,
                         skip_layer_mask=skip_layer_mask,
                         skip_layer_strategy=skip_layer_strategy,
@@ -1081,19 +1351,27 @@ class LTXVideoPipeline(DiffusionPipeline):
 
                 # perform guidance
                 if do_spatio_temporal_guidance:
-                    noise_pred_text, noise_pred_text_perturb = noise_pred.chunk(
+                    noise_pred_full, noise_pred_text_perturb = noise_pred_batch.chunk(
                         num_conds
                     )[-2:]
                 if do_classifier_free_guidance:
-                    noise_pred_uncond, noise_pred_text = noise_pred.chunk(num_conds)[:2]
+                    noise_pred_uncond, noise_pred_text = noise_pred_batch.chunk(num_conds)[:2]
                     noise_pred = noise_pred_uncond + guidance_scale * (
                         noise_pred_text - noise_pred_uncond
                     )
+                    if do_audio_cfg:
+                        noise_pred_empty_audio, noise_pred_audio = noise_pred_batch.chunk(num_conds)[1:3]
+                        noise_pred = noise_pred + audio_guidance_scale * (
+                                noise_pred_audio - noise_pred_empty_audio
+                        )
+
                 elif do_spatio_temporal_guidance:
-                    noise_pred = noise_pred_text
+                    noise_pred = noise_pred_full
+                else:
+                    noise_pred = noise_pred_batch
                 if do_spatio_temporal_guidance:
                     noise_pred = noise_pred + stg_scale * (
-                        noise_pred_text - noise_pred_text_perturb
+                        noise_pred_full - noise_pred_text_perturb
                     )
                     if do_rescaling:
                         noise_pred_text_std = noise_pred_text.view(batch_size, -1).std(
@@ -1288,19 +1566,23 @@ class LTXVideoPipeline(DiffusionPipeline):
                 strength = conditioning_item.conditioning_strength
                 assert media_item.ndim == 5  # (b, c, f, h, w)
                 b, c, n_frames, h, w = media_item.shape
-                assert height == h and width == w
                 assert n_frames % 8 == 1
                 assert (
-                    media_frame_number >= 0
-                    and media_frame_number + n_frames <= num_frames
+                        media_frame_number >= 0
+                        and media_frame_number + n_frames <= num_frames
                 )
+                if height != h and height % h == 0:
+                    # copy the provided conditioning media item
+                    latents = media_item.to(dtype=self.transformer.dtype)
+                else:
+                    assert height == h and width == w
 
-                # Encode the provided conditioning media item
-                latents = vae_encode(
-                    media_item.to(dtype=self.vae.dtype, device=self.vae.device),
-                    self.vae,
-                    vae_per_channel_normalize=vae_per_channel_normalize,
-                ).to(dtype=self.transformer.dtype)
+                    # Encode the provided conditioning media item
+                    latents = vae_encode(
+                        media_item.to(dtype=self.vae.dtype, device=self.vae.device),
+                        self.vae,
+                        vae_per_channel_normalize=vae_per_channel_normalize,
+                    ).to(dtype=self.transformer.dtype)
 
                 # Handle the different conditioning cases
                 if media_frame_number == 0:

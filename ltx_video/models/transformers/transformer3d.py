@@ -66,6 +66,8 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
         use_linear_projection: bool = False,
         only_cross_attention: bool = False,
         double_self_attention: bool = False,
+        audio_cross_attention: bool = False,
+        audio_cross_attention_dim: Optional[int] = None,
         upcast_attention: bool = False,
         adaptive_norm: str = "single_scale_shift",  # 'single_scale_shift' or 'single_scale'
         standardization_norm: str = "layer_norm",  # 'layer_norm' or 'rms_norm'
@@ -123,6 +125,8 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
                     attention_bias=attention_bias,
                     only_cross_attention=only_cross_attention,
                     double_self_attention=double_self_attention,
+                    audio_cross_attention=audio_cross_attention,
+                    audio_cross_attention_dim=audio_cross_attention_dim,
                     upcast_attention=upcast_attention,
                     adaptive_norm=adaptive_norm,
                     standardization_norm=standardization_norm,
@@ -268,7 +272,7 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
                 for key, value in state_dict.items()
                 if key.startswith("model.diffusion_model.")
             }
-        super().load_state_dict(state_dict, **kwargs)
+        return super().load_state_dict(state_dict, **kwargs)
 
     @classmethod
     def from_pretrained(
@@ -337,6 +341,8 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
         cross_attention_kwargs: Dict[str, Any] = None,
         attention_mask: Optional[torch.Tensor] = None,
         encoder_attention_mask: Optional[torch.Tensor] = None,
+        audio_feature_embeds: Optional[torch.Tensor] = None,
+        audio_feature_attention_mask: Optional[torch.Tensor] = None,
         skip_layer_mask: Optional[torch.Tensor] = None,
         skip_layer_strategy: Optional[SkipLayerStrategy] = None,
         return_dict: bool = True,
@@ -412,6 +418,13 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
                 ) * -10000.0
                 encoder_attention_mask = encoder_attention_mask.unsqueeze(1)
 
+            if audio_feature_attention_mask is not None:
+                audio_feature_attention_mask = (
+                    1 - audio_feature_attention_mask.to(hidden_states.dtype)
+                ) * -10000.0
+                if audio_feature_attention_mask.ndim == 2:
+                    audio_feature_attention_mask = audio_feature_attention_mask.unsqueeze(1)
+
         # 1. Input
         hidden_states = self.patchify_proj(hidden_states)
 
@@ -467,6 +480,8 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
                     attention_mask,
                     encoder_hidden_states,
                     encoder_attention_mask,
+                    audio_feature_embeds,
+                    audio_feature_attention_mask,
                     timestep,
                     cross_attention_kwargs,
                     class_labels,
@@ -485,6 +500,8 @@ class Transformer3DModel(ModelMixin, ConfigMixin):
                     attention_mask=attention_mask,
                     encoder_hidden_states=encoder_hidden_states,
                     encoder_attention_mask=encoder_attention_mask,
+                    audio_feature_embeds=audio_feature_embeds,
+                    audio_feature_attention_mask=audio_feature_attention_mask,
                     timestep=timestep,
                     cross_attention_kwargs=cross_attention_kwargs,
                     class_labels=class_labels,
