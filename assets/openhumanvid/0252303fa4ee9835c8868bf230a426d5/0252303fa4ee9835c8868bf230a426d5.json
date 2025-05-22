@@ -1,0 +1,38 @@
+{
+  "id": "OpenHumanVid_0252303fa4ee9835c8868bf230a426d5",
+  "title": "0252303fa4ee9835c8868bf230a426d5",
+  "key": "AIGC/Avatar/dataset/source/OpenHumanVid/data/00051/0252303fa4ee9835c8868bf230a426d5/0252303fa4ee9835c8868bf230a426d5.mp4",
+  "duration": 7.68,
+  "height": 720,
+  "width": 1280,
+  "filesize": 1234299,
+  "fps": 25,
+  "source_info": {
+    "source": "bypy",
+    "playlist": "",
+    "url": "",
+    "channel_url": "",
+    "tags": [],
+    "language": "",
+    "categories": [],
+    "description": ""
+  },
+  "dataset_info": {
+    "caption": "A lone figure, dressed in a brown cap and jacket with a white collar, stands in a dimly lit, run-down environment with a textured background, their ear visible as they appear to be lost in thought. The individual's face is partially shadowed, with the faint light from the front-left side casting a somber mood over the scene.",
+    "luminance_min": "43.13792370659721",
+    "luminance_max": "44.87551115842015",
+    "blur_min": "0.585327554801834",
+    "blur_max": "0.6939825218476904",
+    "aesthetic": "5.747191429138184",
+    "technical_score": "0.10577915552602468",
+    "global_motion": "1.2069460153579712",
+    "qwen_caption": "A young man wearing a brown cap and a greenish-brown jacket stands in front of a weathered, dark gray wall with patches of peeling paint. He turns his head slightly to the left, his gaze directed off-screen. His expression is serious, with a slight furrow in his brow and his mouth slightly open as if he is speaking or about to speak. The lighting is dim, casting shadows on his face and highlighting the texture of his skin and the fabric of his cap. The scene suggests a tense or contemplative moment, possibly in a historical or dramatic context.",
+    "has_audio": true,
+    "sync_confidence": [
+      5.97
+    ]
+  },
+  "audio_matched": 1,
+  "qwen_caption_count": 0,
+  "sync_matched": 1
+}

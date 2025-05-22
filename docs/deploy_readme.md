@@ -67,30 +67,33 @@ export HF_ENDPOINT=https://hf-mirror.com
 
 
 # 攜帶Audio嵌入版本
-## DiT 權重
+## DiT 權重 (3选1下载)
 cd LTX-Video
-wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/ltx-video-2b-v0.9.6.safetensors
-wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/ltx-video-2b-v0.9.6.safetensors
-wget https://tc-nj-speech-pri-cdn.mobvoi.com/avatar/ltx_video/weight/ltx-video-2b-v0.9.6.safetensors
+=========================
+wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors
+=========================
+wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors
+=========================
+wget https://tc-nj-speech-pri-cdn.mobvoi.com/avatar/ltx_video/weight/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors
+
 cd ..
 
-## 特征適配器
+## 特征適配器 (3选1下载)
 mkdir audio_proj
 cd audio_proj
+=========================
 wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/memo/audio_proj/config.json
 wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
-
+=========================
 wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/memo/audio_proj/config.json
 wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
-
+=========================
 wget https://tc-nj-speech-pri-cdn.mobvoi.com//avatar/ltx_video/weight/memo/audio_proj/config.json
 wget https://tc-nj-speech-pri-cdn.mobvoi.com//avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
-
 cd ..
 
 # 增强prompt 需要下载模型文件
-./hfd.sh NousResearch/Meta-Llama-3-8B-Instruct
-./hfd.sh Qwen/Qwen2-VL-7B-Instruct
+./hfd.sh Qwen/Qwen2.5-VL-7B-Instruct-AWQ
 ```
 
 2. 准备示例资源：
@@ -105,6 +108,7 @@ mkdir -p assets/examples
 
 ```yaml
 ckpt_path: "checkpoints/LTX-Video"
+safetensors_name: "20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
 precision: "bfloat16"
 text_encoder_model_name_or_path: "checkpoints/PixArt-XL-2-1024-MS"
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
@@ -114,8 +118,6 @@ offload_to_cpu: true
 prompt_enhancer_api: false
 prompt_enhancer_image_caption_model_openapi_url: "http://localhost:8001/v1"
 prompt_enhancer_image_caption_model_openapi_key: "token-abc456"
-prompt_enhancer_llm_model_openapi_url: "http://localhost:8000/v1"
-prompt_enhancer_llm_model_openapi_key: "token-abc123"
 transformer_type: "diffusers"
 ```
 
@@ -130,6 +132,7 @@ EX_IMG_PATH=assets/examples/20250313-202115-1.jpg
 EX_AUDIO_PATH=assets/examples/candy.wav
 python inference.py \
     --ckpt_path checkpoints/LTX-Video \
+    --safetensors_name 20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors \
     --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
     --wav2vec_model_path checkpoints/wav2vec2-base-960h \
     --audio_proj_path checkpoints/audio_proj \
@@ -137,10 +140,9 @@ python inference.py \
     --conditioning_start_frames 0 \
     --prompt "$EX_PROMPT" \
     --wav_path $EX_AUDIO_PATH \
-    --num_frames 49 \
-    --frame_rate 25 \
-    --width 768 \
-    --height 512
+    --num_frames 97 \
+    --width 960 \
+    --height 544
 ```
 
 #### 分布式推理
@@ -148,45 +150,60 @@ python inference.py \
 ```bash
 torchrun --nproc_per_node=3 inference_parallel.py \
     --ckpt_path checkpoints/LTX-Video \
+    --safetensors_name 20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors \
     --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
     --conditioning_media_paths $EX_IMG_PATH \
     --conditioning_start_frames 0 \
     --prompt "$EX_PROMPT" \
-    --num_frames 49 \
-    --frame_rate 25 \
-    --width 768 \
-    --height 512
+    --num_frames 97 \
+    --width 960 \
+    --height 544
 ```
 
 ##### 包含音頻模塊（4卡并行）
-暫未調試完成
+```bash
+torchrun --nproc_per_node=4 inference_parallel.py \
+    --ckpt_path checkpoints/LTX-Video \
+    --safetensors_name 20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors \
+    --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
+    --wav2vec_model_path checkpoints/wav2vec2-base-960h \
+    --audio_proj_path checkpoints/audio_proj \
+    --conditioning_media_paths $EX_IMG_PATH \
+    --conditioning_start_frames 0 \
+    --prompt "$EX_PROMPT" \
+    --wav_path $EX_AUDIO_PATH \
+    --num_frames 97 \
+    --width 960 \
+    --height 544
+```
 
 ### 5.2 在线服务
 
 #### 增强prompt 服务
 ```bash
-# 理解模型
-CUDA_VISIBLE_DEVICES="6,7" python  -m vllm.entrypoints.openai.api_server \
---model checkpoints/Qwen2-VL-7B-Instruct \
+# 理解模型 &增强模型
+CUDA_VISIBLE_DEVICES="6" python  -m vllm.entrypoints.openai.api_server \
+--model checkpoints/Qwen2.5-VL-7B-Instruct-AWQ \
 --dtype auto --api-key "token-abc456" \
 --port 8001 \
 --max-model-len 16384  \
---served-model-name Qwen2-VL-7B-Instruct \
+--served-model-name Qwen2.5-VL-7B-Instruct-AWQ \
 --disable-log-requests \
---tensor-parallel-size 2 --limit-mm-per-prompt image=10
-
-# 增强模型
-CUDA_VISIBLE_DEVICES="5" python -m vllm.entrypoints.openai.api_server \
---model checkpoints//Meta-Llama-3-8B-Instruct \
---dtype auto --api-key "token-abc123" \
---served-model-name Meta-Llama-3-8B-Instruct \
---disable-log-requests
+--tensor-parallel-size 1 \
+--limit-mm-per-prompt image=1,video=1 \
+--gpu-memory-utilization 0.9
 
 ```
 #### 启动服务
 ```bash
-# 启动3卡分布式Gradio服务
-torchrun --nproc_per_node=3 app_demo.py \
+# 启动单卡分布式Gradio服务
+torchrun --nproc_per_node=1 app_demo.py \
+    --config_file config/gradio_config.yaml \
+    --output_dir outputs 
+    
+
+# 启动4卡分布式Gradio服务
+torchrun --nproc_per_node=4 app_demo.py \
     --config_file config/gradio_config.yaml \
     --output_dir outputs 
 ```

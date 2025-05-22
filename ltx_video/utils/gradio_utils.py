@@ -138,13 +138,17 @@ class QueueState:
         """
 
 
-def understand_prompt_by_open_api_fn(image_path: str, target_height: int, target_width: int, translate: bool = False):
+def understand_prompt_by_open_api_fn(image_path: str,
+                                     target_height: int,
+                                     target_width: int,
+                                     translate: bool = False):
     img_src_ = Image.open(image_path)
     w, h = img_src_.size
     if target_height != h or target_width != w:
         img_src_ = img_src_.resize((target_width, target_height), Image.LANCZOS)
 
-    new_prompt = understand_prompt_by_open_api([img_src_])[0]
+    new_prompt = understand_prompt_by_open_api([img_src_],
+                                               )[0]
     if translate:
         return new_prompt, translate_prompt_to_zh(new_prompt)
     else:

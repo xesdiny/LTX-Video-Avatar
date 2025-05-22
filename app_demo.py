@@ -48,7 +48,8 @@ class LTXGenerator:
 
     def __init__(self, config_file: str = None,
                  output_folder: str = 'outputs'):
-        config_file = config_file if config_file is None else self.config_file
+        config_file = config_file if config_file is not None else self.config_file
+        print(f'{config_file=}')
         config = OmegaConf.load(config_file)
 
         dist.init_process_group("nccl")
@@ -56,7 +57,7 @@ class LTXGenerator:
             rank=dist.get_rank(),
             world_size=dist.get_world_size()
         )
-        assert (dist.get_world_size() == 3 or dist.get_world_size() == 1)
+        assert (dist.get_world_size() == 4 or dist.get_world_size() == 3 or dist.get_world_size() == 1)
         initialize_model_parallel(
             sequence_parallel_degree=1,
             ulysses_degree=1,
@@ -66,10 +67,16 @@ class LTXGenerator:
         self.output_dir = output_folder
         if self.local_rank == 0:
             os.makedirs(self.output_dir, exist_ok=True)
-
+        # env openai
+        print(f'{config.prompt_enhancer_image_caption_model_openapi_url=}')
+        print(f'{config.safetensors_name=}')
+        os.environ.setdefault("OPENAI_UNDERSTAND_URL", config.prompt_enhancer_image_caption_model_openapi_url)
+        os.environ.setdefault("OPENAI_UNDERSTAND_API_KEY", config.prompt_enhancer_image_caption_model_openapi_key)
         # 初始化 Ltx
+
         self.pipe = create_ltx_video_pipeline(
             ckpt_path=config.ckpt_path,
+            safetensors_name=config.safetensors_name,
             precision=config.precision,
             text_encoder_model_name_or_path=config.text_encoder_model_name_or_path,
             sampler=config.sampler if 'sampler' in config else None,
@@ -77,9 +84,8 @@ class LTXGenerator:
             offload_to_cpu=config.offload_to_cpu,
             enhance_prompt=False,
             prompt_enhancer_image_caption_model_openapi_url=config.prompt_enhancer_image_caption_model_openapi_url,
-            prompt_enhancer_image_caption_model_openapi_key=config.prompt_enhancer_image_caption_model_openapi_key,
-            prompt_enhancer_llm_model_openapi_url=config.prompt_enhancer_llm_model_openapi_url,
-            prompt_enhancer_llm_model_openapi_key=config.prompt_enhancer_llm_model_openapi_key
+            wav2vec_model_path=config.wav2vec_model_path,
+            audio_proj_path=config.audio_proj_path,
         )
         parallelize_ltx(self.pipe)
         self.device = self.pipe._execution_device
@@ -92,12 +98,14 @@ class LTXGenerator:
             logger.info("Warming up...")
         dummy_image = "assets/examples/20250313-202115-1.jpg"
         dummy_txt = "assets/examples/20250313-202115-1.txt"
+        dummy_wav = "assets/examples/candy.wav"
 
         with open(dummy_txt, "r", encoding="utf-8") as f:
             lines = f.read()
             self.generate_video(dummy_image,
                                 prompt=lines,
                                 negative_prompt="worst quality, inconsistent motion, blurry, jittery, distorted",
+                                wav_path=dummy_wav,
                                 num_inference_steps=1)
         if self.local_rank == 0:
             logger.info("Warm up completed")
@@ -105,9 +113,15 @@ class LTXGenerator:
     def generate_video(self, image_path: str,
                        prompt: str,
                        negative_prompt: str,
+                       wav_path: str,
                        generate_num: int = 1,
                        seed: int = 42,
                        num_frames: int = 49,
+                       text_guidance_scale: float = 4.5,
+                       audio_guidance_scale_start: float = 1.0,
+                       audio_guidance_scale_end: float = 5.0,
+                       audio_start_percent: float = 0.1,
+                       audio_end_percent: float = 0.9,
                        fps: int = 25,
                        target_width: int = 768,
                        target_height: int = 512,
@@ -122,10 +136,16 @@ class LTXGenerator:
             generate_args.offload_to_cpu = True
             generate_args.prompt = prompt
             generate_args.negative_prompt = negative_prompt
+            generate_args.wav_path = wav_path
             if generate_num > 1:
                 generate_args.seed = [seed + i for i in range(generate_num)]
             else:
                 generate_args.seed = seed
+            generate_args.guidance_scale = text_guidance_scale
+            generate_args.audio_guidance_scale_start = audio_guidance_scale_start
+            generate_args.audio_guidance_scale_end = audio_guidance_scale_end
+            generate_args.audio_start_percent = audio_start_percent
+            generate_args.audio_end_percent = audio_end_percent
             generate_args.num_frames = num_frames
             generate_args.frame_rate = fps
             generate_args.width = target_width
@@ -153,9 +173,15 @@ class LTXGenerator:
 def process_inputs(image_path: str,
                    prompt: str,
                    negative_prompt: str,
+                   wav_path: str = None,
                    generate_num: int = 1,
                    seed: int = 42,
                    num_frames: int = 49,
+                   text_guidance_scale: float = 4.5,
+                   audio_guidance_scale_start: float = 1.0,
+                   audio_guidance_scale_end: float = 5.0,
+                   audio_start_percent: float = 0.1,
+                   audio_end_percent: float = 0.9,
                    fps: int = 25,
                    target_width: int = 768,
                    target_height: int = 512, ):
@@ -167,31 +193,30 @@ def process_inputs(image_path: str,
 
                 # 将数据写入 JSON 文件
                 data = {
-                    "image": str(image_path),
+                    "image_path": str(image_path),
                     "prompt": prompt,
                     "negative_prompt": negative_prompt,
+                    "wav_path": wav_path,
                     "generate_num": generate_num,
                     "seed": seed,
                     "num_frames": num_frames,
-                    "frame_rate": fps,
+                    "text_guidance_scale": text_guidance_scale,
+                    "audio_guidance_scale_start": audio_guidance_scale_start,
+                    "audio_guidance_scale_end": audio_guidance_scale_end,
+                    "audio_start_percent": audio_start_percent,
+                    "audio_end_percent": audio_end_percent,
+                    "fps": fps,
                     "target_width": target_width,
                     "target_height": target_height,
                 }
+
                 with open(flag_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=4)
                 logger.info(f"processing request: {data}")
 
                 # 传入新参数
                 output = generator.generate_video(
-                    image_path=image_path,
-                    prompt=prompt,
-                    negative_prompt=negative_prompt,
-                    generate_num=generate_num,
-                    seed=seed,
-                    num_frames=num_frames,
-                    fps=fps,
-                    target_width=target_width,
-                    target_height=target_height
+                    **data,
                 )
 
                 # 处理完成后删除标记文件
@@ -219,17 +244,7 @@ def process_inputs(image_path: str,
                     with open(full_path, "r", encoding="utf-8") as f:
                         data = json.load(f)
                         print(f"Process {generator.local_rank} processing request: {data}")
-                        generator.generate_video(
-                            image_path=data["image"],
-                            prompt=data["prompt"],
-                            negative_prompt=data["negative_prompt"],
-                            generate_num=data["generate_num"],
-                            seed=data["seed"],
-                            num_frames=data["num_frames"],
-                            fps=data["frame_rate"],
-                            target_width=data["target_width"],
-                            target_height=data["target_height"]
-                        )
+                        generator.generate_video(**data)
 
                         # 等待主进程的完成信号
                         completion_tensor = torch.zeros(1, device=generator.device)
@@ -241,6 +256,7 @@ def process_inputs(image_path: str,
 
                 except Exception as e:
                     print(f"Error reading request file {flag_file}: {str(e)}")
+                    traceback.print_exc()
             return None
 
     except Exception as e:
@@ -252,6 +268,7 @@ def process_inputs(image_path: str,
         except:
             pass
         return None
+
 
 def create_gradio_server(args):
     generator = LTXGenerator(config_file=args.config_file,
@@ -274,11 +291,12 @@ def create_gradio_server(args):
 
     with gr.Blocks() as demo:
         gr.Markdown("# LTX-Video Generation")
-        gr.Markdown("Upload an image with any aspect ratio smaller than 1K to generate a video.(更换图片记得手动重置 Prompt字段哈)")
+        gr.Markdown("Upload an image with any aspect ratio smaller than 1K to generate a video.")
 
         with gr.Row():
             with gr.Column():
                 image_input = gr.Image(type="filepath", label="Input Image")
+                audio_input = gr.Audio(type="filepath", label="Input Audio")
                 generate_num = gr.Slider(label="Generate Number",
                                          value=1,
                                          minimum=1,
@@ -330,7 +348,34 @@ def create_gradio_server(args):
                         precision=0,
                         info="Set random seed (optional)"
                     )
-
+                    with gr.Row():
+                        text_guidance_scale = gr.Slider(label="Text CFG",
+                                                        value=4.5,
+                                                        minimum=1,
+                                                        maximum=10,
+                                                        step=0.1)
+                    with gr.Row():
+                        audio_guidance_scale_start = gr.Slider(label="Audio CFG scale to use for the start steps",
+                                                               value=1.0,
+                                                               minimum=1,
+                                                               maximum=10,
+                                                               step=0.1)
+                        audio_guidance_scale_end = gr.Slider(label="Audio CFG scale to use for the End steps",
+                                                             value=5.0,
+                                                             minimum=1,
+                                                             maximum=10,
+                                                             step=0.1)
+                    with gr.Row():
+                        audio_start_percent = gr.Slider(label="Start percent of the steps to apply cfg",
+                                                        value=0.1,
+                                                        minimum=0.0,
+                                                        maximum=1.0,
+                                                        step=0.01)
+                        audio_end_percent = gr.Slider(label="End percent of the steps to apply cfg",
+                                                      value=0.9,
+                                                      minimum=0.0,
+                                                      maximum=1.0,
+                                                      step=0.01)
                 with gr.Row():
                     submit_btn = gr.Button("Generate Video")
                     view_log_btn = gr.Button("查看日志")
@@ -458,6 +503,7 @@ def create_gradio_server(args):
 
                 return queue_state.get_queue_html(), queue_state.get_status_html(), queue_state.get_rtf_html()
             return "", "", ""
+
         # 修改状态更新绑定，添加 RTF 显示
         status_update_trigger.click(
             fn=update_status,
@@ -470,9 +516,15 @@ def create_gradio_server(args):
                                 prompt: str,
                                 zh_prompt: str,
                                 negative_prompt: str,
+                                wav_path: str,
                                 generate_num: int = 1,
                                 seed: int = 42,
                                 num_frames: int = 49,
+                                text_guidance_scale: float = 4.5,
+                                audio_guidance_scale_start: float = 1.0,
+                                audio_guidance_scale_end: float = 5.0,
+                                audio_start_percent: float = 0.1,
+                                audio_end_percent: float = 0.9,
                                 fps: int = 25,
                                 target_width: int = 768,
                                 target_height: int = 512, ):
@@ -489,23 +541,28 @@ def create_gradio_server(args):
                     generate_prompt = len(prompt.split()) < 5
                     enhance_prompt = len(prompt.split()) < 50
                     if generate_prompt:
-                        understand_prompt, _ = understand_prompt_by_open_api_fn(image_path, target_height=target_height,
-                                                                                target_width=target_width)
-                        new_prompt = beautiful_prompt_by_open_api(understand_prompt)[0]
-                        zh_prompt = translate_prompt_to_zh(new_prompt)
+                        new_prompt, _ = understand_prompt_by_open_api_fn(image_path, target_height=target_height,
+                                                                         target_width=target_width)
                     elif generate_prompt is False and enhance_prompt:
                         new_prompt = beautiful_prompt_by_open_api(prompt)[0]
-                        zh_prompt = translate_prompt_to_zh(new_prompt)
                     else:
                         new_prompt = prompt
+                    zh_prompt = translate_prompt_to_zh(new_prompt)
+
                     # 传入新参数
                     result = process_inputs(
                         image_path=image_path,
                         prompt=new_prompt,
                         negative_prompt=negative_prompt,
+                        wav_path=wav_path,
                         generate_num=generate_num,
                         seed=seed,
                         num_frames=num_frames,
+                        text_guidance_scale=text_guidance_scale,
+                        audio_guidance_scale_start=audio_guidance_scale_start,
+                        audio_guidance_scale_end=audio_guidance_scale_end,
+                        audio_start_percent=audio_start_percent,
+                        audio_end_percent=audio_end_percent,
                         fps=fps,
                         target_width=target_width,
                         target_height=target_height
@@ -534,6 +591,16 @@ def create_gradio_server(args):
                            inputs=[image_input, num_frames, generate_num],
                            outputs=[height_slider, width_slider])
 
+        # 添加清空 prompt 和 zh_prompt 的功能
+        def clear_prompts(image_path):
+            if image_path is not None:
+                return "", ""
+            return None, None
+
+        image_input.change(fn=clear_prompts,
+                           inputs=[image_input],
+                           outputs=[prompt_input, zh_prompt])
+
         # 提示词翻译
         trans_btn.click(translate_prompt, [zh_prompt], [prompt_input])
 
@@ -556,8 +623,10 @@ def create_gradio_server(args):
         submit_btn.click(
             fn=process_with_status,
             inputs=[
-                image_input, prompt_input, zh_prompt, negative_prompt, generate_num, seed,
-                num_frames, fps_slider, width_slider, height_slider
+                image_input, prompt_input, zh_prompt, negative_prompt, audio_input, generate_num, seed,
+                num_frames, text_guidance_scale,
+                audio_guidance_scale_start, audio_guidance_scale_end, audio_start_percent, audio_end_percent,
+                fps_slider, width_slider, height_slider
             ],
             outputs=[video_output, prompt_input, zh_prompt],
             api_name="generate"
@@ -606,6 +675,7 @@ def create_gradio_server(args):
 
     return demo, generator, cache_cleaner if generator.local_rank == 0 else None
 
+
 if __name__ == "__main__":
     os.environ["NCCL_TIMEOUT"] = "30"
 
@@ -642,7 +712,7 @@ if __name__ == "__main__":
         print(f"Process {generator.local_rank} started")
         while True:
             try:
-                process_inputs(None, None, None, None, None)
+                process_inputs(None, None, None, None)
                 time.sleep(1)
             except Exception as e:
                 print(f"Error in process {generator.local_rank}: {str(e)}")

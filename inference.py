@@ -8,8 +8,10 @@ from diffusers.utils import logging
 from typing import Optional, List, Union
 
 import imageio
+import json
 import numpy as np
 import torch
+from safetensors import safe_open
 from PIL import Image
 from transformers import (
     T5EncoderModel,
@@ -56,6 +58,7 @@ def load_transformer(transformer_dir, type="q8_kernels"):
         transformer = LTXTransformer3DModel.from_pretrained(transformer_dir)
     else:
         transformer = Transformer3DModel.from_pretrained(transformer_dir)
+        transformer.eval()
     # if torch.cuda.is_available():
     #     transformer = transformer.cuda()
     return transformer
@@ -160,7 +163,7 @@ def get_unique_filename(
 ) -> Path:
     base_filename = f"{base}_{convert_prompt_to_filename(prompt, max_len=30)}_{seed}_{resolution[0]}x{resolution[1]}x{resolution[2]}"
     for i in range(index_range):
-        filename = dir / f"{base_filename}_{i}{endswith if endswith else ''}{ext}"
+        filename = dir / f"{base_filename}_{i}{'_'+endswith if endswith else ''}{ext}"
         if not os.path.exists(filename):
             return filename
     raise FileExistsError(
@@ -188,6 +191,7 @@ def create_ltx_video_pipeline(
         ckpt_path: str,
         precision: str,
         text_encoder_model_name_or_path: str,
+        safetensors_name: Optional[str] = 'ltxv-2b-0.9.6-dev-04-25.safetensors',
         sampler: Optional[str] = None,
         device: Optional[str] = None,
         offload_to_cpu: Optional[bool] = False,
@@ -203,7 +207,9 @@ def create_ltx_video_pipeline(
     assert os.path.exists(
         ckpt_path
     ), f"Ckpt path provided (--ckpt_path) {ckpt_path} does not exist"
-    vae = CausalVideoAutoencoder.from_pretrained(os.path.join(ckpt_path, 'ltx-video-2b-v0.9.6.safetensors'),
+
+
+    vae = CausalVideoAutoencoder.from_pretrained(os.path.join(ckpt_path, safetensors_name),
                                                  torch_dtype=torch.bfloat16)
     vae.enable_tiling(tile_sample_min_num_frames=64,
                       tile_sample_stride_num_frames=48, )
@@ -212,8 +218,8 @@ def create_ltx_video_pipeline(
     if transformer_type == "q8_kernels":
         base_model_dir = kwargs.get("transformer_path")
     elif transformer_type == "diffusers":
-        base_model_dir = os.path.join(ckpt_path, 'ltx-video-2b-v0.9.6.safetensors')
-
+        base_model_dir = os.path.join(ckpt_path, safetensors_name)
+    print(f"{base_model_dir=}")
         # Load models
     transformer = load_transformer(base_model_dir, transformer_type)
 
@@ -294,6 +300,12 @@ def create_ltx_video_pipeline(
         transformer = transformer.to(device)
         vae = vae.to(device=device)
         text_encoder = text_encoder.to(device=device)
+
+    with safe_open(base_model_dir, framework="pt") as f:
+        metadata = f.metadata()
+        config_str = metadata.get("config")
+        configs = json.loads(config_str)
+        allowed_inference_steps = configs.get("allowed_inference_steps", None)
     # Use submodels for the pipeline
     submodel_dict = {
         "transformer": transformer,
@@ -307,6 +319,7 @@ def create_ltx_video_pipeline(
         "prompt_enhancer_image_caption_processor": prompt_enhancer_image_caption_processor,
         "prompt_enhancer_llm_model": prompt_enhancer_llm_model,
         "prompt_enhancer_llm_tokenizer": prompt_enhancer_llm_tokenizer,
+        "allowed_inference_steps": allowed_inference_steps,
     }
 
     pipeline = LTXVideoPipeline(**submodel_dict)
@@ -315,6 +328,7 @@ def create_ltx_video_pipeline(
 
 def infer(
     ckpt_path: str,
+    safetensors_name: str,
     output_path: Optional[str],
     seed: Union[int, List[int]],
     num_inference_steps: int,
@@ -346,8 +360,10 @@ def infer(
     prompt_enhancer_api: Optional[bool] = False,
     prompt_enhancer_image_caption_model_name_or_path: str = "MiaoshouAI/Florence-2-large-PromptGen-v2.0",
     prompt_enhancer_llm_model_name_or_path: str = "unsloth/Llama-3.2-3B-Instruct",
+    stochastic_sampling: bool = False,
     wav2vec_model_path: str = "facebook/wav2vec2-base-960h",
     audio_proj_path: str = None,
+    lora_model_name_or_path_or_dict: str= None,
     **kwargs,
 ):
     if kwargs.get("input_image_path", None):
@@ -427,6 +443,7 @@ def infer(
 
     pipeline = create_ltx_video_pipeline(
         ckpt_path=ckpt_path,
+        safetensors_name=safetensors_name,
         precision=precision,
         text_encoder_model_name_or_path=text_encoder_model_name_or_path,
         sampler=sampler,
@@ -440,7 +457,14 @@ def infer(
         audio_proj_path=audio_proj_path,
         **kwargs,
     )
+    if lora_model_name_or_path_or_dict:
 
+        pipeline.load_lora_weights(pretrained_model_name_or_path_or_dict=lora_model_name_or_path_or_dict,
+                                   adapter_name=kwargs.get('lora_adapter_name',"test"),
+                                   hotswap=True)
+        if fuse_lora := kwargs.get('fuse_lora',False):
+            pipeline.fuse_lora(components=["transformer"], lora_scale=kwargs.get('lora_scale', 0.7))
+        print( f"Lora Weight:{lora_model_name_or_path_or_dict} {fuse_lora=}")
     conditioning_items = (
         prepare_conditioning(
             conditioning_media_paths=conditioning_media_paths,
@@ -518,6 +542,7 @@ def infer(
         offload_to_cpu=offload_to_cpu,
         device=device,
         enhance_prompt=enhance_prompt,
+        stochastic_sampling=stochastic_sampling,
         prompt_enhancer_api=prompt_enhancer_api,
         **kwargs,
     ).images
@@ -555,6 +580,7 @@ def infer(
                 prompt=prompt_str,
                 seed=seed_int,
                 resolution=(height, width, num_frames),
+                endswith=Path(safetensors_name).stem,
                 dir=output_dir,
             )
             imageio.imwrite(output_filename, video_np[0])
@@ -565,6 +591,7 @@ def infer(
                 prompt=prompt_str,
                 seed=seed_int,
                 resolution=(height, width, num_frames),
+                endswith=Path(safetensors_name).stem,
                 dir=output_dir,
             )
 
@@ -572,6 +599,14 @@ def infer(
             with imageio.get_writer(output_filename, fps=fps) as video:
                 for frame in video_np:
                     video.append_data(frame)
+
+            if wav_path is not None:
+                resolution_str = f'{width_padded}x{height_padded}'
+                save_has_audio_video_path = str(output_filename).replace('.mp4', '_has_audio.mp4')
+                obs_wav_path = wav_path[0] if isinstance(wav_path,list) else wav_path
+                os.system(
+                    f"ffmpeg -i '{output_filename}'  -i '{obs_wav_path}' -s {resolution_str} -vcodec libx264 -acodec aac -crf 18 -shortest '{save_has_audio_video_path}' -y")
+                logger.warning(f"Output align audio wav saved to {save_has_audio_video_path}")
 
         logger.warning(f"Output saved to {output_dir}")
 

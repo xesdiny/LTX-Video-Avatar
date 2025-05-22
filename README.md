@@ -31,7 +31,7 @@ This is the official repository for LTX-Video.
 # Introduction
 
 LTX-Video is the first DiT-based video generation model that can generate high-quality videos in *real-time*.
-It can generate 24 FPS videos at 768x512 resolution, faster than it takes to watch them.
+It can generate 30 FPS videos at 1216×704 resolution, faster than it takes to watch them.
 The model is trained on a large-scale dataset of diverse videos and can generate high-resolution videos
 with realistic and diverse content.
 
@@ -46,8 +46,21 @@ The model supports text-to-image, image-to-video, keyframe-based animation, vide
 
 # News
 
+## April, 15th, 2025: New checkpoints v0.9.6:
+- Release a new checkpoint [ltxv-2b-0.9.6-dev-04-25](https://huggingface.co/Lightricks/LTX-Video/blob/main/ltxv-2b-0.9.6-dev-04-25.safetensors) with improved quality
+- Release a new distilled model [ltxv-2b-0.9.6-distilled-04-25](https://huggingface.co/Lightricks/LTX-Video/blob/main/ltxv-2b-0.9.6-distilled-04-25.safetensors)
+    * 15x faster inference than non-distilled model.
+    * Does not require classifier-free guidance and spatio-temporal guidance.
+    * Supports sampling with 8 (recommended), 4, 2 or 1 diffusion steps.
+    * New license for commercial use ([Open Weights](https://huggingface.co/Lightricks/LTX-Video/blob/main/ltxv-2b-0.9.6-dev-04-25.license.txt))
+- Improved prompt adherence, motion quality and fine details.
+- New default resolution and FPS: 1216 × 704 pixels at 30 FPS
+    * Still real time on H100 with the distilled model.
+    * Other resolutions and FPS are still supported.
+- Support stochastic inference (can improve visual quality when using the distilled model)
+
 ## March, 5th, 2025: New checkpoint v0.9.5
-- New license for commercial use ([OpenRail-M](https://huggingface.co/Lightricks/LTX-Video/ltx-video-2b-v0.9.5.license.txt))
+- New license for commercial use ([OpenRail-M](https://huggingface.co/Lightricks/LTX-Video/blob/main/ltx-video-2b-v0.9.5.license.txt))
 - Release a new checkpoint v0.9.5 with improved quality
 - Support keyframes and video extension
 - Support higher resolutions
@@ -111,7 +124,12 @@ Then, download the model from [Hugging Face](https://huggingface.co/Lightricks/L
 from huggingface_hub import hf_hub_download
 
 model_dir = 'MODEL_DIR'   # The local directory to save downloaded checkpoint
-hf_hub_download(repo_id="Lightricks/LTX-Video", filename="ltx-video-2b-v0.9.5.safetensors", local_dir=model_dir, local_dir_use_symlinks=False, repo_type='model')
+
+# Distilled model:
+hf_hub_download(repo_id="Lightricks/LTX-Video", filename="ltxv-2b-0.9.6-distilled-04-25.safetensors", local_dir=model_dir, local_dir_use_symlinks=False, repo_type='model')
+
+# Full model:
+hf_hub_download(repo_id="Lightricks/LTX-Video", filename="ltxv-2b-0.9.6-dev-04-25.safetensors", local_dir=model_dir, local_dir_use_symlinks=False, repo_type='model')
 ```
 
 ### Inference
