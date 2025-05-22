@@ -12,6 +12,12 @@ def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         help="Path to a safetensors file that contains all model parts.",
     )
     parser.add_argument(
+        "--safetensors_name",
+        type=str,
+        default="ltxv-2b-0.9.6-dev-04-25-audio.safetensors",
+        help="Path to a safetensors file only .stem() .",
+    )
+    parser.add_argument(
         "--transformer_path",
         type=str,
         default="konakona/ltxvideo_q8"
@@ -51,6 +57,30 @@ def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         help="Path to the LLM model, default is Llama-3.2-3B-Instruct, but you can use other models like Llama-3.1-8B-Instruct, or other models supported by Hugging Face",
     )
 
+    parser.add_argument(
+        "--lora_model_name_or_path_or_dict",
+        type=str,
+        default=None,
+        help="",
+    )
+    parser.add_argument(
+        "--lora_adapter_name",
+        type=str,
+        default="test",
+        help="",
+    )
+    parser.add_argument(
+        "--fuse_lora",
+        action="store_true",
+        help="",
+    )
+    parser.add_argument(
+        "--lora_scale",
+        type=float,
+        default=0.7,
+        help="Guidance scale.",
+    )
+
     return parser
 
 def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -80,6 +110,30 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
         type=float,
         default=3,
         help="Guidance scale.",
+    )
+    parser.add_argument(
+        "--audio_guidance_scale_start",
+        type=float,
+        default=1.0,
+        help="Start step Audio feature guidance scale.",
+    )
+    parser.add_argument(
+        "--audio_guidance_scale_end",
+        type=float,
+        default=5,
+        help="End step Audio feature guidance scale.",
+    )
+    parser.add_argument(
+        "--audio_start_percent",
+        type=float,
+        default=0.1,
+        help="0~1, Start percent of the steps to apply Audio cfg.",
+    )
+    parser.add_argument(
+        "--audio_end_percent",
+        type=float,
+        default=0.9,
+        help="0~1,End percent of the steps to apply Audio cfg.",
     )
     parser.add_argument(
         "--stg_scale",
@@ -180,18 +234,6 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
         default="token-abc456",
         help="",
     )
-    parser.add_argument(
-        "--prompt_enhancer_llm_model_openapi_url",
-        type=str,
-        default="http://localhost:8000/v1",
-        help="",
-    )
-    parser.add_argument(
-        "--prompt_enhancer_llm_model_openapi_key",
-        type=str,
-        default="token-abc123",
-        help="",
-    )
 
     # Conditioning arguments
     parser.add_argument(
@@ -218,6 +260,11 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
         choices=["uniform", "linear-quadratic"],
         default=None,
         help="Sampler to use for noise scheduling. Can be either 'uniform' or 'linear-quadratic'. If not specified, uses the sampler from the checkpoint.",
+    )
+    parser.add_argument(
+        "--stochastic_sampling",
+        action="store_true",
+        help="Runs inference with stochastic sampling.",
     )
 
     # audio arguments

@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from diffusers.image_processor import VaeImageProcessor
+from diffusers.loaders import LTXVideoLoraLoaderMixin
 from diffusers.models import AutoencoderKL
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline, ImagePipelineOutput
 from diffusers.schedulers import DPMSolverMultistepScheduler
@@ -37,6 +38,7 @@ from ltx_video.models.transformers.symmetric_patchifier import Patchifier
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
 from ltx_video.schedulers.rf import TimestepShifter, RectifiedFlowScheduler
 from ltx_video.utils.audio_utils import MemoProcessAudio
+from ltx_video.utils.schedule_utils import CreateCFGScheduleFloatList
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
 from ltx_video.utils.prompt_enhance_utils import generate_cinematic_prompt, generate_cinematic_prompt_by_api
 
@@ -178,7 +180,7 @@ class ConditioningItem:
     conditioning_strength: float
 
 
-class LTXVideoPipeline(DiffusionPipeline):
+class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
     r"""
     Pipeline for text-to-image generation using LTX-Video.
 
@@ -240,6 +242,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         prompt_enhancer_image_caption_processor: AutoProcessor,
         prompt_enhancer_llm_model: AutoModelForCausalLM,
         prompt_enhancer_llm_tokenizer: AutoTokenizer,
+        allowed_inference_steps: Optional[List[float]] = None,
     ):
         super().__init__()
 
@@ -262,6 +265,8 @@ class LTXVideoPipeline(DiffusionPipeline):
         )
         self.image_processor = VaeImageProcessor(vae_scale_factor=self.vae_scale_factor)
 
+        self.allowed_inference_steps = allowed_inference_steps
+
     def mask_text_embeddings(self, emb, mask):
         if emb.shape[0] == 1:
             keep_index = mask.sum().item()
@@ -271,11 +276,11 @@ class LTXVideoPipeline(DiffusionPipeline):
             return masked_feature, emb.shape[2]
 
 
-    def generate_audio_cross_attention_mask(self, latent_shape: torch.Size,
-                                                  audio_adapter_features_shape: torch.Size,
-                                                  window_size: int = 8,
-                                                  stride: int = 8,
-                                                  first_frame_value: int =0):
+    def generate_audio_cross_attention_mask(self, latent_shape: Union[Tuple,torch.Size],
+                                            audio_adapter_features_shape: Union[Tuple,torch.Size],
+                                            window_size: int = 8,
+                                            stride: int = 8,
+                                            first_frame_value: int =0):
         assert (audio_adapter_features_shape[1] - 1) % 8 == 0
         # 获取 latents_frames 和 pix_frames
         latents_frames = latent_shape[2]
@@ -598,15 +603,15 @@ class LTXVideoPipeline(DiffusionPipeline):
                                                                        concat_surrounding_frames=True,
                                                                        )
                 emtpy_audio_emb = emtpy_audio_emb[:audio_num_frames, ...]
-            emtpy_audio_feature_embeds = emtpy_audio_emb.unsqueeze(0) * batch_size
+            emtpy_audio_feature_embeds = emtpy_audio_emb.unsqueeze(0).repeat(batch_size,1, 1, 1)
 
-        if emtpy_audio_feature_attention_mask is None:
-            assert isinstance(emtpy_audio_feature_embeds, torch.Tensor)
-            wav2vec_shape = emtpy_audio_feature_embeds.shape
-            # [b,1,latent_num_frames*latent_height*latent_width,num_frames]
-            emtpy_audio_feature_attention_mask = self.generate_audio_cross_attention_mask(latent_shape, wav2vec_shape,
-                                                                                    self.video_scale_factor,
-                                                                                    self.video_scale_factor)
+            if emtpy_audio_feature_attention_mask is None:
+                assert isinstance(emtpy_audio_feature_embeds, torch.Tensor)
+                wav2vec_shape = emtpy_audio_feature_embeds.shape
+                # [b,1,latent_num_frames*latent_height*latent_width,num_frames]
+                emtpy_audio_feature_attention_mask = self.generate_audio_cross_attention_mask(latent_shape, wav2vec_shape,
+                                                                                        self.video_scale_factor,
+                                                                                        self.video_scale_factor)
 
 
         if do_classifier_free_guidance:
@@ -681,8 +686,6 @@ class LTXVideoPipeline(DiffusionPipeline):
         prompt_enhancer_api=False,
         prompt_enhancer_image_caption_model_openapi_url=None,
         prompt_enhancer_image_caption_model_openapi_key=None,
-        prompt_enhancer_llm_model_openapi_url=None,
-        prompt_enhancer_llm_model_openapi_key=None,
     ):
         if height % 8 != 0 or width % 8 != 0:
             raise ValueError(
@@ -765,12 +768,7 @@ class LTXVideoPipeline(DiffusionPipeline):
             assert (
                     prompt_enhancer_image_caption_model_openapi_key is not None
             ), "Image caption model openapi key must be initialized if prompt_enhancer_api is True"
-            assert (
-                    prompt_enhancer_llm_model_openapi_url is not None
-            ), "Text prompt enhancer model openapi url must be initialized if prompt_enhancer_api is True"
-            assert (
-                    prompt_enhancer_llm_model_openapi_key is not None
-            ), "Text prompt enhancer model openapi key must be initialized if prompt_enhancer_api is True"
+
 
     def _text_preprocessing(self, text):
         if not isinstance(text, (tuple, list)):
@@ -888,7 +886,10 @@ class LTXVideoPipeline(DiffusionPipeline):
         num_inference_steps: int = 20,
         timesteps: List[int] = None,
         guidance_scale: float = 4.5,
-        audio_guidance_scale: float = 4.5,
+        audio_guidance_scale_start: float = 1.0,
+        audio_guidance_scale_end: float = 5.0,
+        audio_start_percent: float = 0.1,
+        audio_end_percent: float = 0.9,
         skip_layer_strategy: Optional[SkipLayerStrategy] = None,
         skip_block_list: Optional[List[int]] = None,
         stg_scale: float = 1.0,
@@ -917,6 +918,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         enhance_prompt: bool = False,
         prompt_enhancer_api: Optional[bool] = False,
         text_encoder_max_tokens: int = 256,
+        stochastic_sampling: bool = False,
         transformer_type: str = "q8_kernels",
         **kwargs,
     ) -> Union[ImagePipelineOutput, Tuple]:
@@ -988,6 +990,8 @@ class LTXVideoPipeline(DiffusionPipeline):
                 If set to `True`, the prompt is generated and enhanced using many OpenAPI servers.
             text_encoder_max_tokens (`int`, *optional*, defaults to `256`):
                 The maximum number of tokens to use for the text encoder.
+            stochastic_sampling (`bool`, *optional*, defaults to `False`):
+                If set to `True`, the sampling is stochastic. If set to `False`, the sampling is deterministic.
 
         Examples:
 
@@ -999,7 +1003,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         if "mask_feature" in kwargs:
             deprecation_message = "The use of `mask_feature` is deprecated. It is no longer used in any computation and that doesn't affect the end results. It will be removed in a future version."
             deprecate("mask_feature", "1.0.0", deprecation_message, standard_warn=False)
-
+        print(f"{guidance_scale=} {audio_guidance_scale_start=} {audio_guidance_scale_end=}")
         is_video = kwargs.get("is_video", False)
         self.check_inputs(
             prompt,
@@ -1020,8 +1024,6 @@ class LTXVideoPipeline(DiffusionPipeline):
             prompt_enhancer_api,
             kwargs.get("prompt_enhancer_image_caption_model_openapi_url", None),
             kwargs.get("prompt_enhancer_image_caption_model_openapi_key", None),
-            kwargs.get("prompt_enhancer_llm_model_openapi_url", None),
-            kwargs.get("prompt_enhancer_llm_model_openapi_key", None),
         )
 
         if kwargs.get("media_items", None) is not None:
@@ -1039,6 +1041,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         else:
             batch_size = prompt_embeds.shape[0]
             assert isinstance(generator, torch.Generator)
+
         if generator and isinstance(generator, list):
             if isinstance(prompt, str):
                 prompt = [prompt]*len(generator)
@@ -1049,6 +1052,14 @@ class LTXVideoPipeline(DiffusionPipeline):
                 elif len(prompt) < len(generator):
                     batch_size = len(generator)
                     prompt = (prompt * len(generator))[:len(generator)]
+            if isinstance(wav_path, str):
+                wav_path = [wav_path]*len(generator)
+            elif isinstance(wav_path, list):
+                if len(wav_path) > len(generator):
+                    generator = (generator * len(wav_path))[:len(wav_path)]
+                elif len(wav_path) < len(generator):
+                    batch_size = len(generator)
+                    wav_path = (wav_path * len(generator))[:len(generator)]
 
         device = self._execution_device
 
@@ -1057,15 +1068,21 @@ class LTXVideoPipeline(DiffusionPipeline):
         # corresponds to doing no classifier free guidance.
         do_classifier_free_guidance = guidance_scale > 1.0
         do_spatio_temporal_guidance = stg_scale > 0.0
-        do_audio_cfg = True if wav_path is not None or audio_feature_embeds is not None else False
+        do_audio_cfg = audio_guidance_scale_start > 1.0 or audio_guidance_scale_end > 1.0
         num_conds = 1
         if do_classifier_free_guidance:
             num_conds += 1
-            if do_audio_cfg:
-                num_conds += 1
+        if do_audio_cfg:
+            num_conds += 1
         if do_spatio_temporal_guidance:
             num_conds += 1
-
+        audio_cfg_schedule = CreateCFGScheduleFloatList()
+        audio_cfg_list, = audio_cfg_schedule.process(steps=num_inference_steps,
+                                                     cfg_scale_start=audio_guidance_scale_start,
+                                                     cfg_scale_end=audio_guidance_scale_end,
+                                                     interpolation="linear",
+                                                     start_percent=audio_start_percent,
+                                                     end_percent=audio_end_percent)
         skip_layer_mask = None
         if do_spatio_temporal_guidance:
             skip_layer_mask = self.transformer.create_skip_layer_mask(
@@ -1076,15 +1093,12 @@ class LTXVideoPipeline(DiffusionPipeline):
             if prompt_enhancer_api:
                 understand_image_open_api_url = kwargs.get('prompt_enhancer_image_caption_model_openapi_url', None)
                 understand_image_open_api_key = kwargs.get('prompt_enhancer_image_caption_model_openapi_key', None)
-                beaut_prompt_open_api_url = kwargs.get('prompt_enhancer_llm_model_openapi_url', None)
-                beaut_prompt_open_api_key = kwargs.get('prompt_enhancer_llm_model_openapi_key', None)
 
                 prompt = generate_cinematic_prompt_by_api(prompt,
                                                           understand_image_open_api_url,
                                                           understand_image_open_api_key,
-                                                          beaut_prompt_open_api_url,
-                                                          beaut_prompt_open_api_key,
                                                           conditioning_items=conditioning_items)
+                print(f"understand & enhance {prompt=}")
             else:
                 if self.prompt_enhancer_image_caption_model.device != self._execution_device:
                     self.prompt_enhancer_image_caption_model = (
@@ -1209,7 +1223,7 @@ class LTXVideoPipeline(DiffusionPipeline):
          emtpy_audio_feature_attention_mask
          ) = self.encode_wav2vec(wav_paths=wav_path,
                                  latent_shape=latent_shape,
-                                 do_classifier_free_guidance=do_classifier_free_guidance,
+                                 do_classifier_free_guidance=do_audio_cfg,
                                  emtpy_wav_path=emtpy_wav_path,
                                  num_images_per_prompt=num_images_per_prompt,
                                  device=device,
@@ -1224,14 +1238,33 @@ class LTXVideoPipeline(DiffusionPipeline):
             audio_feature_embeds_batch = audio_feature_embeds
             audio_feature_attention_mask_batch = audio_feature_attention_mask
             if do_classifier_free_guidance:
+                if do_audio_cfg:
+                    audio_feature_embeds_batch = torch.cat(
+                        [emtpy_audio_feature_embeds,
+                         emtpy_audio_feature_embeds,
+                         audio_feature_embeds], dim=0
+                    )
+                    audio_feature_attention_mask_batch = torch.cat(
+                        [emtpy_audio_feature_attention_mask,
+                         emtpy_audio_feature_attention_mask,
+                         audio_feature_attention_mask], dim=0
+                    )
+                else:
+                    audio_feature_embeds_batch = torch.cat(
+                        [audio_feature_embeds,
+                         audio_feature_embeds], dim=0
+                    )
+                    audio_feature_attention_mask_batch = torch.cat(
+                        [audio_feature_attention_mask,
+                         audio_feature_attention_mask], dim=0
+                    )
+            elif do_audio_cfg:
                 audio_feature_embeds_batch = torch.cat(
                     [emtpy_audio_feature_embeds,
-                     emtpy_audio_feature_embeds,
                      audio_feature_embeds], dim=0
                 )
                 audio_feature_attention_mask_batch = torch.cat(
                     [emtpy_audio_feature_attention_mask,
-                     emtpy_audio_feature_attention_mask,
                      audio_feature_attention_mask], dim=0
                 )
             if do_spatio_temporal_guidance:
@@ -1257,6 +1290,11 @@ class LTXVideoPipeline(DiffusionPipeline):
             timesteps,
             **retrieve_timesteps_kwargs,
         )
+        if self.allowed_inference_steps is not None:
+            for timestep in [round(x, 4) for x in timesteps.tolist()]:
+                assert (
+                    timestep in self.allowed_inference_steps
+                ), f"Invalid inference timestep {timestep}. Allowed timesteps are {self.allowed_inference_steps}."
 
         # 6. Prepare extra step kwargs. TODO: Logic should ideally just be moved out of the pipeline
         extra_step_kwargs = self.prepare_extra_step_kwargs(generator, eta)
@@ -1359,12 +1397,17 @@ class LTXVideoPipeline(DiffusionPipeline):
                     noise_pred = noise_pred_uncond + guidance_scale * (
                         noise_pred_text - noise_pred_uncond
                     )
-                    if do_audio_cfg:
+                    if do_audio_cfg and not math.isclose(audio_cfg_list[i], 1.0):
+                        # print(f"do audio_cfg {i=} {audio_cfg_list[i]=}")
                         noise_pred_empty_audio, noise_pred_audio = noise_pred_batch.chunk(num_conds)[1:3]
-                        noise_pred = noise_pred + audio_guidance_scale * (
+                        noise_pred = noise_pred + audio_cfg_list[i] * (
                                 noise_pred_audio - noise_pred_empty_audio
                         )
-
+                elif do_audio_cfg and not math.isclose(audio_cfg_list[i], 1.0):
+                    noise_pred_empty_audio, noise_pred_audio = noise_pred_batch.chunk(num_conds)[0:2]
+                    noise_pred = noise_pred_empty_audio + audio_cfg_list[i] * (
+                            noise_pred_audio - noise_pred_empty_audio
+                    )
                 elif do_spatio_temporal_guidance:
                     noise_pred = noise_pred_full
                 else:
@@ -1374,7 +1417,7 @@ class LTXVideoPipeline(DiffusionPipeline):
                         noise_pred_full - noise_pred_text_perturb
                     )
                     if do_rescaling:
-                        noise_pred_text_std = noise_pred_text.view(batch_size, -1).std(
+                        noise_pred_text_std = noise_pred_full.view(batch_size, -1).std(
                             dim=1, keepdim=True
                         )
                         noise_pred_std = noise_pred.view(batch_size, -1).std(
@@ -1405,6 +1448,8 @@ class LTXVideoPipeline(DiffusionPipeline):
                         orig_conditioning_mask,
                         t,
                         extra_step_kwargs,
+                        stochastic_sampling=stochastic_sampling,
+
                     )
 
                 # call the callback, if provided
@@ -1479,6 +1524,7 @@ class LTXVideoPipeline(DiffusionPipeline):
         t: float,
         extra_step_kwargs,
         t_eps=1e-6,
+        stochastic_sampling=False,
     ):
         """
         Perform the denoising step for the required tokens, based on the current timestep and
@@ -1495,6 +1541,7 @@ class LTXVideoPipeline(DiffusionPipeline):
             latents,
             **extra_step_kwargs,
             return_dict=False,
+            stochastic_sampling=stochastic_sampling,
         )[0]
 
         if conditioning_mask is None:

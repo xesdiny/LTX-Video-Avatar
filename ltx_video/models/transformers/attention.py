@@ -161,6 +161,14 @@ class BasicTransformerBlock(nn.Module):
             self.attn2_norm = None
         # 3. Cross-Attn audio
         if audio_cross_attention_dim is not None and audio_cross_attention:
+            if adaptive_norm != "none":
+                num_ada_params = 2 if adaptive_norm == "single_scale" else 3
+                self.audio_scale_shift_table = nn.Parameter(
+                    torch.randn(num_ada_params, dim) / dim ** 0.5
+                )
+            self.gate_attn3_table = nn.Parameter(
+                torch.randn(1, dim) / dim ** 0.5
+            )
             self.attn3 = Attention(
                 query_dim=dim,
                 cross_attention_dim=audio_cross_attention_dim,
@@ -174,14 +182,13 @@ class BasicTransformerBlock(nn.Module):
                 qk_norm=qk_norm,
                 use_rope=use_rope,
             )  # is self-attn if encoder_hidden_states is none
-
-            if adaptive_norm == "none":
-                self.attn3_norm = make_norm_layer(
-                    dim, norm_eps, norm_elementwise_affine
-                )
+            self.attn3_norm = make_norm_layer(
+                dim, norm_eps, norm_elementwise_affine
+            )
         else:
             self.attn3 = None
             self.attn3_norm = None
+            self.gate_attn3_table = None
 
         self.norm2 = make_norm_layer(dim, norm_eps, norm_elementwise_affine)
 
@@ -316,8 +323,24 @@ class BasicTransformerBlock(nn.Module):
         if self.attn3 is not None and audio_feature_embeds is not None:
             if self.adaptive_norm == "none":
                 attn_input = self.attn3_norm(hidden_states)
+                audio_gate_msa = None
             else:
-                attn_input = hidden_states
+                # Apply ada_audio_norm_single,modulation by audio timestep
+                norm_hidden_states = self.attn3_norm(hidden_states)
+                # ada_values [b,c,2,d] or [b,c,3,d] use self+attn timestep
+                num_ada_params = self.scale_shift_table.shape[0]
+                num_audio_ada_params = self.audio_scale_shift_table.shape[0]
+                ada_audio_values = self.audio_scale_shift_table[None, None] + timestep.reshape(
+                    batch_size, timestep.shape[1], num_ada_params, -1)[:, :, :num_audio_ada_params]
+                if self.adaptive_norm == "single_scale_shift":
+                    shift_audio_msa, scale_audio_msa, audio_gate_msa = (
+                        ada_audio_values.unbind(dim=2)
+                    )
+                    norm_hidden_states = norm_hidden_states * (1 + scale_audio_msa) + shift_audio_msa
+                else:
+                    scale_audio_msa, audio_gate_msa = ada_audio_values.unbind(dim=2)
+                    norm_hidden_states = norm_hidden_states * (1 + scale_audio_msa)
+                attn_input = norm_hidden_states
             attn_output = self.attn3(
                 attn_input,
                 freqs_cis=freqs_cis,
@@ -325,7 +348,10 @@ class BasicTransformerBlock(nn.Module):
                 attention_mask=audio_feature_attention_mask,
                 **cross_attention_kwargs,
             )
-            hidden_states = attn_output + hidden_states
+            if audio_gate_msa is not None:
+                hidden_states = hidden_states * self.gate_attn3_table[None] + audio_gate_msa * attn_output
+            else:
+                hidden_states = hidden_states * self.gate_attn3_table[None] + attn_output
 
         # 5. Feed-forward
         norm_hidden_states = self.norm2(hidden_states)

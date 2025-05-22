@@ -72,13 +72,13 @@ def tensor_to_pil(tensor):
 
 
 def generate_cinematic_prompt(
-    image_caption_model,
-    image_caption_processor,
-    prompt_enhancer_model,
-    prompt_enhancer_tokenizer,
-    prompt: Union[str, List[str]],
-    conditioning_items: Optional[List] = None,
-    max_new_tokens: int = 256,
+        image_caption_model,
+        image_caption_processor,
+        prompt_enhancer_model,
+        prompt_enhancer_tokenizer,
+        prompt: Union[str, List[str]],
+        conditioning_items: Optional[List] = None,
+        max_new_tokens: int = 256,
 ) -> List[str]:
     prompts = [prompt] if isinstance(prompt, str) else prompt
 
@@ -129,11 +129,11 @@ def _get_first_frames_from_conditioning_item(conditioning_item) -> List[Image.Im
 
 
 def _generate_t2v_prompt(
-    prompt_enhancer_model,
-    prompt_enhancer_tokenizer,
-    prompts: List[str],
-    max_new_tokens: int,
-    system_prompt: str,
+        prompt_enhancer_model,
+        prompt_enhancer_tokenizer,
+        prompts: List[str],
+        max_new_tokens: int,
+        system_prompt: str,
 ) -> List[str]:
     messages = [
         [
@@ -159,14 +159,14 @@ def _generate_t2v_prompt(
 
 
 def _generate_i2v_prompt(
-    image_caption_model,
-    image_caption_processor,
-    prompt_enhancer_model,
-    prompt_enhancer_tokenizer,
-    prompts: List[str],
-    first_frames: List[Image.Image],
-    max_new_tokens: int,
-    system_prompt: str,
+        image_caption_model,
+        image_caption_processor,
+        prompt_enhancer_model,
+        prompt_enhancer_tokenizer,
+        prompts: List[str],
+        first_frames: List[Image.Image],
+        max_new_tokens: int,
+        system_prompt: str,
 ) -> List[str]:
     image_captions = _generate_image_captions(
         image_caption_model, image_caption_processor, first_frames
@@ -196,10 +196,10 @@ def _generate_i2v_prompt(
 
 
 def _generate_image_captions(
-    image_caption_model,
-    image_caption_processor,
-    images: List[Image.Image],
-    system_prompt: str = "<DETAILED_CAPTION>",
+        image_caption_model,
+        image_caption_processor,
+        images: List[Image.Image],
+        system_prompt: str = "<DETAILED_CAPTION>",
 ) -> List[str]:
     image_caption_prompts = [system_prompt] * len(images)
     inputs = image_caption_processor(
@@ -219,14 +219,14 @@ def _generate_image_captions(
 
 
 def _generate_and_decode_prompts(
-    prompt_enhancer_model, prompt_enhancer_tokenizer, model_inputs, max_new_tokens: int
+        prompt_enhancer_model, prompt_enhancer_tokenizer, model_inputs, max_new_tokens: int
 ) -> List[str]:
     with torch.inference_mode():
         outputs = prompt_enhancer_model.generate(
             **model_inputs, max_new_tokens=max_new_tokens
         )
         generated_ids = [
-            output_ids[len(input_ids) :]
+            output_ids[len(input_ids):]
             for input_ids, output_ids in zip(model_inputs.input_ids, outputs)
         ]
         decoded_prompts = prompt_enhancer_tokenizer.batch_decode(
@@ -286,15 +286,16 @@ def understand_prompt_by_open_api(start_image_list: Union[List[str], List[Path],
                                   end_image_path: str = None,
                                   custom_instruction: str = None,
                                   understand_sys_str: str = None,
-                                  model_name: str = 'Qwen2-VL-7B-Instruct',
+                                  model_name: str = 'Qwen2.5-VL-7B-Instruct-AWQ',
                                   openai_base_url: str = 'http://localhost:8001/v1',
                                   openai_api_key: str = 'token-abc456',
                                   template_path: str = './config',
                                   multi_image: bool = False,
                                   ) -> List[str]:
+    print(f'{os.getenv("OPENAI_UNDERSTAND_URL", openai_base_url)} {os.environ.get("OPENAI_UNDERSTAND_API_KEY", openai_api_key)}')
     client = OpenAI(
-        base_url=os.getenv("OPENAI_BASE_URL", openai_base_url),
-        api_key=os.environ.get("OPENAI_API_KEY", openai_api_key),
+        base_url=os.getenv("OPENAI_UNDERSTAND_URL", openai_base_url),
+        api_key=os.environ.get("OPENAI_UNDERSTAND_API_KEY", openai_api_key),
     )
 
     start_image_base64_list = [pil2base64(start_image) for start_image in start_image_list]
@@ -342,10 +343,11 @@ def understand_prompt_by_open_api(start_image_list: Union[List[str], List[Path],
         )
         output_str = completion.choices[0].message.content
         return output_str
+
     def post_multi_request(image_base64_list: List[str]):
         pre_sys = "Describe this set of frames. Consider the frames to be a part of the same video."
         content_list = [
-            {"type": "text", "text": pre_sys+instruction},
+            {"type": "text", "text": pre_sys + instruction},
         ]
         for i in range(len(image_base64_list)):
             base64_image = image_base64_list[i]  # base64 encoding.
@@ -365,6 +367,7 @@ def understand_prompt_by_open_api(start_image_list: Union[List[str], List[Path],
         )
         output_str = completion.choices[0].message.content
         return output_str
+
     output_list = []
     if multi_image:
         output_list.append(post_multi_request(start_image_base64_list))
@@ -398,14 +401,16 @@ def extract_output(s, prefix='"rewritten description": '):
 def beautiful_prompt_by_open_api(old_prompt: Union[str, List[str]],
                                  custom_template: str = None,
                                  beautiful_sys_str: str = None,
-                                 model_name: str = 'Meta-Llama-3-8B-Instruct',
-                                 openai_base_url: str = 'http://localhost:8000/v1',
-                                 openai_api_key: str = 'token-abc123',
+                                 model_name: str = 'Qwen2.5-VL-7B-Instruct-AWQ',
+                                 openai_base_url: str = 'http://localhost:8001/v1',
+                                 openai_api_key: str = 'token-abc456',
                                  template_path: str = './config'
                                  ) -> List[str]:
+    print(
+        f'{os.getenv("OPENAI_UNDERSTAND_URL", openai_base_url)} {os.environ.get("OPENAI_UNDERSTAND_API_KEY", openai_api_key)}')
     client = OpenAI(
-        base_url=os.getenv("OPENAI_BASE_URL", openai_base_url),
-        api_key=os.environ.get("OPENAI_API_KEY", openai_api_key),
+        base_url=os.getenv("OPENAI_UNDERSTAND_URL", openai_base_url),
+        api_key=os.environ.get("OPENAI_UNDERSTAND_API_KEY", openai_api_key),
     )
 
     # 读取系统提示
@@ -459,10 +464,7 @@ def generate_cinematic_prompt_by_api(
         prompt: Union[str, List[str]],
         understand_image_open_api_url: str,
         understand_image_open_api_key: str,
-        beaut_prompt_open_api_url: str,
-        beaut_prompt_open_api_key: str,
-        understand_image_model: Optional[str] = 'Qwen2-VL-7B-Instruct',
-        beaut_prompt_model: Optional[str] = 'Meta-Llama-3-8B-Instruct',
+        understand_image_model: Optional[str] = 'Qwen2.5-VL-7B-Instruct-AWQ',
         template_path: Optional[Union[str, Path]] = './config',
         conditioning_items: Optional[List] = None,
         max_new_tokens: int = 256,
@@ -471,10 +473,10 @@ def generate_cinematic_prompt_by_api(
 
     if conditioning_items is None:
         return_prompts = beautiful_prompt_by_open_api(prompt,
-                                               model_name=beaut_prompt_model,
-                                               openai_base_url=beaut_prompt_open_api_url,
-                                               openai_api_key=beaut_prompt_open_api_key,
-                                               template_path=template_path)
+                                                      model_name=understand_image_model,
+                                                      openai_base_url=understand_image_open_api_url,
+                                                      openai_api_key=understand_image_open_api_key,
+                                                      template_path=template_path)
     else:
         if len(conditioning_items) > 1 or conditioning_items[0].media_frame_number != 0:
             logger.warning(
@@ -500,21 +502,17 @@ def generate_cinematic_prompt_by_api(
         logger.info(
             f"Image understand: {understand_prompt_list}"
         )
-        beaut_prompts = beautiful_prompt_by_open_api(understand_prompt_list,
-                                               model_name=beaut_prompt_model,
-                                               openai_base_url=beaut_prompt_open_api_url,
-                                               openai_api_key=beaut_prompt_open_api_key,
-                                               template_path=template_path)
-        if len(prompts) > len(beaut_prompts):
-            return_prompts = (beaut_prompts * len(prompts))[:len(prompts)]
-        elif len(prompts) < len(beaut_prompts):
+        if len(prompts) > len(understand_prompt_list):
+            return_prompts = (understand_prompt_list * len(prompts))[:len(prompts)]
+        elif len(prompts) < len(understand_prompt_list):
             assert "Number of conditioning frames must match or < number of prompts"
         else:
-            return_prompts = beaut_prompts
+            return_prompts = understand_prompt_list
     logger.info(
         f"prompt enhancement finish: {return_prompts}"
     )
     return return_prompts
+
 
 # 调用Microsoft Azure翻译接口,英文：en,中文：zh-Hans
 def azure_translate(text, ori_language='en', target_language='zh'):
@@ -551,6 +549,7 @@ def azure_translate(text, ori_language='en', target_language='zh'):
 
 def translate_prompt(zh_prompt):
     return azure_translate(zh_prompt, "zh", "en")
+
 
 def translate_prompt_to_zh(en_prompt):
     return azure_translate(en_prompt, "en", "zh")

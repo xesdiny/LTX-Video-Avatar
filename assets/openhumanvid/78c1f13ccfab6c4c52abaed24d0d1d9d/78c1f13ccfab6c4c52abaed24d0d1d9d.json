@@ -1,0 +1,35 @@
+{
+  "id": "OpenHumanVid_78c1f13ccfab6c4c52abaed24d0d1d9d",
+  "title": "78c1f13ccfab6c4c52abaed24d0d1d9d",
+  "key": "AIGC/Avatar/dataset/source/OpenHumanVid/data/00000/78c1f13ccfab6c4c52abaed24d0d1d9d/78c1f13ccfab6c4c52abaed24d0d1d9d.mp4",
+  "duration": 4.84,
+  "height": 720,
+  "width": 1280,
+  "filesize": 815910,
+  "fps": 23,
+  "source_info": {
+    "source": "bypy",
+    "playlist": "",
+    "url": "",
+    "channel_url": "",
+    "tags": [],
+    "language": "",
+    "categories": [],
+    "description": ""
+  },
+  "dataset_info": {
+    "caption": "The video shows a single person, a young adult with curly, light-colored hair and a beard, wearing a gray hoodie and a white inner shirt, relaxing in a cozy bedroom or dormitory with a casual atmosphere, surrounded by personal belongings and engaged in an activity involving a red object. The room's lived-in appearance, with a closet, bulletin board, and metal shelving unit, adds to the sense of a personal and comfortable space.",
+    "luminance_min": "65.86867276367187",
+    "luminance_max": "93.45967476063366",
+    "blur_min": "0.06832957973908979",
+    "blur_max": "0.4244961059417204",
+    "aesthetic": "5.506769180297852",
+    "technical_score": "0.14628914337896678",
+    "global_motion": "4.489654541015625",
+    "qwen_caption": "The video depicts a scene set in what appears to be a bedroom or a similar indoor space. A person with curly blonde hair, wearing a gray hoodie over a white shirt, is engaged in a conversation with another individual whose back is facing the camera. The person with curly hair has a beard and is looking directly at the other person, suggesting an intense or serious discussion.\n\nIn the background, there is a bed with a red blanket, and a clothes rack with various garments hanging on it. There is also a piece of furniture that looks like a nightstand or a small table, and a door with a visible handle. The room has a casual, lived-in feel, with personal items scattered around, indicating that this might be a private living space.\n\nThe lighting in the room is soft and natural, likely coming from a window out of frame, which creates a relaxed atmosphere despite the apparent seriousness of the conversation. The overall style of the video suggests a realistic, everyday scenario, possibly from a drama or a comedy series, given the casual setting and the interaction between the characters.",
+    "sync_confidence": 4.4151564,
+    "llama3-8b_enhance_caption": [
+      "A person with curly blonde hair and a beard sits on a bed with a red blanket, wearing a gray hoodie over a white shirt. He looks directly at another individual whose back is facing the camera, suggesting an intense or serious discussion. The other person is standing behind the bed, out of focus. The room appears to be a bedroom or a similar indoor space, with a clothes rack in the background holding various garments. A nightstand or small table is visible near the bed, and a door with a visible handle is seen in the corner. The room has a casual, lived-in feel, with personal items scattered around. The lighting is soft and natural, coming from a window out of frame, creating a relaxed atmosphere. The camera angle is a medium shot, focused on the person with curly hair and his conversation partner. The overall style of the video is realistic and everyday, possibly from a drama or comedy series."
+    ]
+  }
+}
