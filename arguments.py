@@ -1,21 +1,16 @@
-import torch
 import argparse
-from typing import Optional
+from typing import Optional, List
+from pathlib import Path
+import yaml
 
 def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """添加模型配置相关的参数"""
     # Directories
     parser.add_argument(
-        "--ckpt_path",
+        "--checkpoint_path",
         type=str,
-        required=True,
+        default="ltxv-2b-0.9.6-dev-04-25.safetensors",
         help="Path to a safetensors file that contains all model parts.",
-    )
-    parser.add_argument(
-        "--safetensors_name",
-        type=str,
-        default="ltxv-2b-0.9.6-dev-04-25-audio.safetensors",
-        help="Path to a safetensors file only .stem() .",
     )
     parser.add_argument(
         "--transformer_path",
@@ -27,6 +22,13 @@ def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         type=str,
         default="PixArt-alpha/PixArt-XL-2-1024-MS",
         help="Local path or model identifier for both the tokenizer and text encoder. Defaults to pretrained model on Hugging Face.",
+    )
+
+    parser.add_argument(
+        "--spatial_upscaler_model_path",
+        type=str,
+        default=None,
+        help="ltxv-spatial-upscaler-0.9.7.safetensors",
     )
 
     parser.add_argument(
@@ -89,6 +91,13 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
     parser.add_argument(
         "--input_image_path", type=str, help="Path to the input image file"
     )
+    # video-to-video arguments:
+    parser.add_argument(
+        "--input_media_path",
+        type=str,
+        default=None,
+        help="Path to the input video (or image) to be modified using the video-to-video pipeline",
+    )
     parser.add_argument(
         "--output_path",
         type=str,
@@ -142,7 +151,7 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
         help="Spatiotemporal guidance scale. 0 to disable STG.",
     )
     parser.add_argument(
-        "--stg_rescale",
+        "--rescaling_scale",
         type=float,
         default=0.7,
         help="Spatiotemporal guidance rescaling scale. 1 to disable rescale.",
@@ -154,9 +163,10 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
         help="Spatiotemporal guidance mode. It can be one of 'attention_values' (default), 'attension_skip', 'residual', or 'transformer_block'.",
     )
     parser.add_argument(
-        "--stg_skip_layers",
-        type=str,
-        default="19",
+        "--skip_block_list",
+        nargs="*",
+        default=19,
+        type=int,
         help="Layers to block for spatiotemporal guidance. Comma separated list of integers.",
     )
     parser.add_argument(
@@ -191,13 +201,13 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
     parser.add_argument(
         "--decode_timestep",
         type=float,
-        default=0.025,
+        default=0.05,
         help="Timestep for decoding noise",
     )
     parser.add_argument(
         "--decode_noise_scale",
         type=float,
-        default=0.0125,
+        default=0.025,
         help="Noise level for decoding noise",
     )
 
@@ -211,7 +221,7 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
     parser.add_argument(
         "--negative_prompt",
         type=str,
-        default="worst quality, inconsistent motion, blurry, jittery, distorted",
+        default="low quality, worst quality, deformed, distorted, disfigured, motion smear, motion artifacts, fused fingers, bad anatomy, weird hand, ugl",
         help="Negative prompt for undesired features",
     )
 
@@ -219,7 +229,7 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
     parser.add_argument(
         "--prompt_enhancement_words_threshold",
         type=int,
-        default=20,
+        default=50,
         help="Enable prompt enhancement only if input prompt has fewer words than this threshold. Set to 0 to disable enhancement completely.",
     )
     parser.add_argument(
@@ -257,8 +267,8 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
     parser.add_argument(
         "--sampler",
         type=str,
-        choices=["uniform", "linear-quadratic"],
-        default=None,
+        choices=["uniform", "linear-quadratic", "from_checkpoint"],
+        default="from_checkpoint",
         help="Sampler to use for noise scheduling. Can be either 'uniform' or 'linear-quadratic'. If not specified, uses the sampler from the checkpoint.",
     )
     parser.add_argument(
@@ -278,6 +288,18 @@ def add_sampling_config_args(parser: argparse.ArgumentParser) -> argparse.Argume
 
 
 def add_common_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser.add_argument(
+        "--pipeline_config",
+        type=str,
+        required=True,
+        default="configs/ltxv-2b-0.9.6-dev-audio.yaml",
+        help="The path to the config file for the pipeline, which contains the parameters for the pipeline",
+    )
+    parser.add_argument(
+        "--pipeline_type",
+        default="base",
+        choices=["base", "multi-scale"],
+    )
     parser.add_argument(
         "--transformer_type",
         default="diffusers",
@@ -318,4 +340,61 @@ def get_args(args_list=None, parser=None):
     parser = add_model_config_args(parser)
     parser = add_sampling_config_args(parser)
     args = parser.parse_args(args_list)
+
+    # 读取pipeline_config文件
+    if not Path(args.pipeline_config).is_file():
+        raise ValueError(f"Pipeline config file {args.pipeline_config} does not exist")
+
+    with open(args.pipeline_config, "r") as f:
+        pipeline_config = yaml.safe_load(f)
+
+    # 1. 模型路径相关参数：pipeline_config优先
+    if "pipeline_type" in pipeline_config:
+        args.pipeline_type = pipeline_config["pipeline_type"]
+    if "checkpoint_path" in pipeline_config:
+        args.checkpoint_path = pipeline_config["checkpoint_path"]
+    if "transformer_path" in pipeline_config:
+        args.transformer_path = pipeline_config["transformer_path"]
+    if "text_encoder_model_name_or_path" in pipeline_config:
+        args.text_encoder_model_name_or_path = pipeline_config["text_encoder_model_name_or_path"]
+    if "spatial_upscaler_model_path" in pipeline_config:
+        args.spatial_upscaler_model_path = pipeline_config["spatial_upscaler_model_path"]
+    if "wav2vec_model_path" in pipeline_config:
+        args.wav2vec_model_path = pipeline_config["wav2vec_model_path"]
+    if "audio_proj_path" in pipeline_config:
+        args.audio_proj_path = pipeline_config["audio_proj_path"]
+
+    # 2. infer默认参数为空时，使用pipeline_config中的配置
+    if "prompt_enhancer_image_caption_model_name_or_path" in pipeline_config:
+        args.prompt_enhancer_image_caption_model_name_or_path = pipeline_config[
+            "prompt_enhancer_image_caption_model_name_or_path"]
+    if "prompt_enhancer_llm_model_name_or_path" in pipeline_config:
+        args.prompt_enhancer_llm_model_name_or_path = pipeline_config["prompt_enhancer_llm_model_name_or_path"]
+    if "prompt_enhancement_words_threshold" in pipeline_config:
+        args.prompt_enhancement_words_threshold = pipeline_config["prompt_enhancement_words_threshold"]
+
+    # 3. 生成相关参数：传入参数优先，如果为空则使用pipeline_config中的配置
+    generation_params = [
+        "height", "width", "num_frames", "frame_rate", "num_inference_steps",
+        "guidance_scale", "stg_scale", "rescaling_scale", "stg_mode", "skip_block_list",
+        "image_cond_noise_scale"
+    ]
+
+    for param in generation_params:
+        if hasattr(args, param) and getattr(args, param) is None and param in pipeline_config:
+            setattr(args, param, pipeline_config[param])
+
+    # 更新其他配置参数
+    if "precision" in pipeline_config:
+        args.precision = pipeline_config["precision"]
+    if "sampler" in pipeline_config:
+        args.sampler = pipeline_config["sampler"]
+    if "transformer_type" in pipeline_config:
+        args.transformer_type = pipeline_config["transformer_type"]
+
+    if isinstance(args.skip_block_list, int):
+        args.skip_block_list = [int(args.skip_block_list)]
+    elif isinstance(args.skip_block_list, List):
+        args.skip_block_list = [int(i) for i in args.skip_block_list]
+
     return args

@@ -6,11 +6,13 @@ from pathlib import Path
 from accelerate import cpu_offload_with_hook
 from diffusers.utils import logging
 from typing import Optional, List, Union
+import yaml
 
 import imageio
 import json
 import numpy as np
 import torch
+import cv2
 from safetensors import safe_open
 from PIL import Image
 from transformers import (
@@ -20,6 +22,7 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
+from huggingface_hub import hf_hub_download
 from arguments import get_args
 
 from ltx_video.models.autoencoders.causal_video_autoencoder import (
@@ -27,10 +30,17 @@ from ltx_video.models.autoencoders.causal_video_autoencoder import (
 )
 from ltx_video.models.transformers.symmetric_patchifier import SymmetricPatchifier
 from ltx_video.models.transformers.transformer3d import Transformer3DModel
+from ltx_video.pipelines.pipeline_ltx_video import (
+    ConditioningItem,
+    LTXVideoPipeline,
+    LTXMultiScalePipeline,
+)
 from ltx_video.pipelines.pipeline_ltx_video import ConditioningItem, LTXVideoPipeline
 from ltx_video.schedulers.rf import RectifiedFlowScheduler
 from ltx_video.utils.audio_utils import MemoProcessAudio
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
+from ltx_video.models.autoencoders.latent_upsampler import LatentUpsampler
+import ltx_video.pipelines.crf_compressor as crf_compressor
 from ltx_video.utils.torch_utils import get_device
 
 MAX_HEIGHT = 720
@@ -65,9 +75,10 @@ def load_transformer(transformer_dir, type="q8_kernels"):
 
 
 def load_image_to_tensor_with_resize_and_crop(
-        image_input: Union[str, Image.Image],
-        target_height: int = 512,
-        target_width: int = 768,
+    image_input: Union[str, Image.Image],
+    target_height: int = 512,
+    target_width: int = 768,
+    just_crop: bool = False,
 ) -> torch.Tensor:
     """Load and process an image into a tensor.
 
@@ -75,6 +86,7 @@ def load_image_to_tensor_with_resize_and_crop(
         image_input: Either a file path (str) or a PIL Image object
         target_height: Desired height of output tensor
         target_width: Desired width of output tensor
+        just_crop: If True, only crop the image to the target size without resizing
     """
     if isinstance(image_input, str):
         image = Image.open(image_input).convert("RGB")
@@ -98,8 +110,14 @@ def load_image_to_tensor_with_resize_and_crop(
         y_start = (input_height - new_height) // 2
 
     image = image.crop((x_start, y_start, x_start + new_width, y_start + new_height))
-    image = image.resize((target_width, target_height))
-    frame_tensor = torch.tensor(np.array(image)).permute(2, 0, 1).float()
+    if not just_crop:
+        image = image.resize((target_width, target_height))
+
+    image = np.array(image)
+    image = cv2.GaussianBlur(image, (3, 3), 0)
+    frame_tensor = torch.from_numpy(image).float()
+    frame_tensor = crf_compressor.compress(frame_tensor / 255.0) * 255.0
+    frame_tensor = frame_tensor.permute(2, 0, 1)
     frame_tensor = (frame_tensor / 127.5) - 1.0
     # Create 5D tensor: (batch_size=1, channels=3, num_frames=1, height, width)
     return frame_tensor.unsqueeze(0).unsqueeze(2)
@@ -184,6 +202,7 @@ def seed_everething(seed: Union[int, List[int]], ):
 
 def main():
     args = get_args()
+    logger.warning(f"Running generation with arguments: {args}")
     infer(**vars(args))
 
 
@@ -191,7 +210,6 @@ def create_ltx_video_pipeline(
         ckpt_path: str,
         precision: str,
         text_encoder_model_name_or_path: str,
-        safetensors_name: Optional[str] = 'ltxv-2b-0.9.6-dev-04-25.safetensors',
         sampler: Optional[str] = None,
         device: Optional[str] = None,
         offload_to_cpu: Optional[bool] = False,
@@ -201,35 +219,35 @@ def create_ltx_video_pipeline(
         prompt_enhancer_llm_model_name_or_path: Optional[str] = None,
         wav2vec_model_path: Optional[str] = None,
         audio_proj_path: Optional[str] = None,
-        **kwargs,
+        transformer_type: Optional[str] = 'diffusers',
+        transformer_path: Optional[str] = None,
 ) -> LTXVideoPipeline:
     ckpt_path = Path(ckpt_path)
     assert os.path.exists(
         ckpt_path
-    ), f"Ckpt path provided (--ckpt_path) {ckpt_path} does not exist"
+    ), f"Ckpt path provided (--checkpoint_path) {ckpt_path} does not exist"
 
 
-    vae = CausalVideoAutoencoder.from_pretrained(os.path.join(ckpt_path, safetensors_name),
+    vae = CausalVideoAutoencoder.from_pretrained(ckpt_path,
                                                  torch_dtype=torch.bfloat16)
     vae.enable_tiling(tile_sample_min_num_frames=64,
                       tile_sample_stride_num_frames=48, )
 
-    transformer_type = kwargs.get("transformer_type", "diffusers")
     if transformer_type == "q8_kernels":
-        base_model_dir = kwargs.get("transformer_path")
+        base_model_dir = transformer_path
     elif transformer_type == "diffusers":
-        base_model_dir = os.path.join(ckpt_path, safetensors_name)
+        base_model_dir = ckpt_path
     print(f"{base_model_dir=}")
         # Load models
     transformer = load_transformer(base_model_dir, transformer_type)
 
     # Use constructor if sampler is specified, otherwise use from_pretrained
-    if sampler:
+    if sampler == "from_checkpoint" or not sampler:
+        scheduler = RectifiedFlowScheduler.from_pretrained(ckpt_path)
+    else:
         scheduler = RectifiedFlowScheduler(
             sampler=("Uniform" if sampler.lower() == "uniform" else "LinearQuadratic")
         )
-    else:
-        scheduler = RectifiedFlowScheduler.from_pretrained(ckpt_path)
 
     text_encoder = T5EncoderModel.from_pretrained(
         text_encoder_model_name_or_path, subfolder="text_encoder", torch_dtype=precision,
@@ -326,46 +344,63 @@ def create_ltx_video_pipeline(
     return pipeline
 
 
+def create_latent_upsampler(latent_upsampler_model_path: str, device: str):
+    latent_upsampler = LatentUpsampler.from_pretrained(latent_upsampler_model_path)
+    latent_upsampler.to(device)
+    latent_upsampler.eval()
+    return latent_upsampler
+
+
 def infer(
-    ckpt_path: str,
-    safetensors_name: str,
+    checkpoint_path: str,
     output_path: Optional[str],
-    seed: Union[int, List[int]],
-    num_inference_steps: int,
+    seed:  Union[int, List[int]],
     num_images_per_prompt: int,
-    guidance_scale: float,
-    stg_scale: float,
-    stg_rescale: float,
     stg_mode: str,
-    stg_skip_layers: str,
     image_cond_noise_scale: float,
     height: Optional[int],
     width: Optional[int],
     num_frames: int,
     frame_rate: int,
-    precision: str,
-    decode_timestep: float,
-    decode_noise_scale: float,
     prompt: Union[str, List[str]],
     negative_prompt: str,
     offload_to_cpu: bool,
-    text_encoder_model_name_or_path: str,
+    input_media_path: Optional[str] = None,
     wav_path: Union[str, List[str]] = None,
     conditioning_media_paths: Optional[List[str]] = None,
     conditioning_strengths: Optional[List[float]] = None,
     conditioning_start_frames: Optional[List[int]] = None,
-    sampler: Optional[str] = None,
     device: Optional[str] = None,
-    prompt_enhancement_words_threshold: int = 50,
-    prompt_enhancer_api: Optional[bool] = False,
-    prompt_enhancer_image_caption_model_name_or_path: str = "MiaoshouAI/Florence-2-large-PromptGen-v2.0",
-    prompt_enhancer_llm_model_name_or_path: str = "unsloth/Llama-3.2-3B-Instruct",
-    stochastic_sampling: bool = False,
-    wav2vec_model_path: str = "facebook/wav2vec2-base-960h",
-    audio_proj_path: str = None,
-    lora_model_name_or_path_or_dict: str= None,
     **kwargs,
 ):
+
+    models_dir = "checkpoints"
+
+    ltxv_model_name_or_path = checkpoint_path
+    if not os.path.isfile(ltxv_model_name_or_path):
+        ltxv_model_path = hf_hub_download(
+            repo_id="Lightricks/LTX-Video",
+            filename=ltxv_model_name_or_path,
+            local_dir=models_dir,
+            repo_type="model",
+        )
+    else:
+        ltxv_model_path = ltxv_model_name_or_path
+
+    spatial_upscaler_model_name_or_path = kwargs["spatial_upscaler_model_path"]
+
+    if spatial_upscaler_model_name_or_path and not os.path.isfile(
+        spatial_upscaler_model_name_or_path
+    ):
+        spatial_upscaler_model_path = hf_hub_download(
+            repo_id="Lightricks/LTX-Video",
+            filename=spatial_upscaler_model_name_or_path,
+            local_dir=models_dir,
+            repo_type="model",
+        )
+    else:
+        spatial_upscaler_model_path = spatial_upscaler_model_name_or_path
+
     if kwargs.get("input_image_path", None):
         logger.warning(
             "Please use conditioning_media_paths instead of input_image_path."
@@ -431,6 +466,8 @@ def infer(
     else:
         prompt_word_count = 0
 
+    prompt_enhancement_words_threshold = kwargs["prompt_enhancement_words_threshold"]
+
     enhance_prompt = (
             prompt_enhancement_words_threshold > 0
             and prompt_word_count < prompt_enhancement_words_threshold
@@ -441,23 +478,45 @@ def infer(
             f"Prompt has {prompt_word_count} words, which exceeds the threshold of {prompt_enhancement_words_threshold}. Prompt enhancement disabled."
         )
 
+    precision = kwargs["precision"]
+    transformer_type = kwargs.get("transformer_type", "diffusers")
     pipeline = create_ltx_video_pipeline(
-        ckpt_path=ckpt_path,
-        safetensors_name=safetensors_name,
-        precision=precision,
-        text_encoder_model_name_or_path=text_encoder_model_name_or_path,
-        sampler=sampler,
-        device=kwargs.get("device", get_device()),
+        ckpt_path=ltxv_model_path,
+        precision=kwargs["precision"],
+        text_encoder_model_name_or_path=kwargs["text_encoder_model_name_or_path"],
+        sampler=kwargs["sampler"],
         offload_to_cpu=offload_to_cpu,
         enhance_prompt=enhance_prompt,
-        prompt_enhancer_api=prompt_enhancer_api,
-        prompt_enhancer_image_caption_model_name_or_path=prompt_enhancer_image_caption_model_name_or_path,
-        prompt_enhancer_llm_model_name_or_path=prompt_enhancer_llm_model_name_or_path,
-        wav2vec_model_path=wav2vec_model_path,
-        audio_proj_path=audio_proj_path,
-        **kwargs,
+        prompt_enhancer_api=kwargs.get("prompt_enhancer_api", True),
+        prompt_enhancer_image_caption_model_name_or_path=kwargs.get("prompt_enhancer_image_caption_model_name_or_path", None),
+        prompt_enhancer_llm_model_name_or_path=kwargs.get("prompt_enhancer_llm_model_name_or_path", None),
+        wav2vec_model_path=kwargs.get("wav2vec_model_path", None),
+        audio_proj_path=kwargs.get("audio_proj_path", None),
+        transformer_type=transformer_type,
+        transformer_path=kwargs.get("transformer_path", None),
     )
-    if lora_model_name_or_path_or_dict:
+
+    if kwargs["pipeline_type"] == "multi-scale":
+        if not spatial_upscaler_model_path:
+            raise ValueError(
+                "spatial upscaler model path is missing from pipeline config file and is required for multi-scale rendering"
+            )
+        latent_upsampler = create_latent_upsampler(
+            spatial_upscaler_model_path, pipeline.device
+        )
+        pipeline = LTXMultiScalePipeline(pipeline, latent_upsampler=latent_upsampler)
+
+    media_item = None
+    if input_media_path:
+        media_item = load_media_file(
+            media_path=input_media_path,
+            height=height,
+            width=width,
+            max_frames=num_frames_padded,
+            padding=padding,
+        )
+
+    if lora_model_name_or_path_or_dict := kwargs.get("lora_model_name_or_path_or_dict", None):
 
         pipeline.load_lora_weights(pretrained_model_name_or_path_or_dict=lora_model_name_or_path_or_dict,
                                    adapter_name=kwargs.get('lora_adapter_name',"test"),
@@ -480,8 +539,6 @@ def infer(
         else None
     )
 
-    # Set spatiotemporal guidance
-    skip_block_list = [int(x.strip()) for x in stg_skip_layers.split(",")]
     if stg_mode.lower() == "stg_av" or stg_mode.lower() == "attention_values":
         skip_layer_strategy = SkipLayerStrategy.AttentionValues
     elif stg_mode.lower() == "stg_as" or stg_mode.lower() == "attention_skip":
@@ -500,6 +557,7 @@ def infer(
         "negative_prompt": negative_prompt,
         "negative_prompt_attention_mask": None,
         "wav_path": wav_path,
+        "num_images_per_prompt": num_images_per_prompt,
         # "audio_feature_embeds": audio_adapter_features,
         # "audio_feature_attention_mask": None,
         # "emtpy_audio_feature_embeds": emtpy_audio_adapter_features,
@@ -516,14 +574,7 @@ def infer(
         ]
 
     images = pipeline(
-        num_inference_steps=num_inference_steps,
-        num_images_per_prompt=num_images_per_prompt,
-        guidance_scale=guidance_scale,
         skip_layer_strategy=skip_layer_strategy,
-        skip_block_list=skip_block_list,
-        stg_scale=stg_scale,
-        do_rescaling=stg_rescale != 1,
-        rescaling_scale=stg_rescale,
         generator=generator,
         output_type="pt",
         callback_on_step_end=None,
@@ -532,18 +583,15 @@ def infer(
         num_frames=num_frames_padded,
         frame_rate=frame_rate,
         **sample,
+        media_items=media_item,
         conditioning_items=conditioning_items,
         is_video=True,
         vae_per_channel_normalize=True,
         image_cond_noise_scale=image_cond_noise_scale,
-        decode_timestep=decode_timestep,
-        decode_noise_scale=decode_noise_scale,
         mixed_precision=(precision == "mixed_precision"),
         offload_to_cpu=offload_to_cpu,
         device=device,
         enhance_prompt=enhance_prompt,
-        stochastic_sampling=stochastic_sampling,
-        prompt_enhancer_api=prompt_enhancer_api,
         **kwargs,
     ).images
 
@@ -580,7 +628,7 @@ def infer(
                 prompt=prompt_str,
                 seed=seed_int,
                 resolution=(height, width, num_frames),
-                endswith=Path(safetensors_name).stem,
+                endswith=Path(ltxv_model_name_or_path).stem,
                 dir=output_dir,
             )
             imageio.imwrite(output_filename, video_np[0])
@@ -591,7 +639,7 @@ def infer(
                 prompt=prompt_str,
                 seed=seed_int,
                 resolution=(height, width, num_frames),
-                endswith=Path(safetensors_name).stem,
+                endswith=Path(ltxv_model_name_or_path).stem,
                 dir=output_dir,
             )
 
@@ -640,48 +688,76 @@ def prepare_conditioning(
     for path, strength, start_frame in zip(
             conditioning_media_paths, conditioning_strengths, conditioning_start_frames
     ):
-        # Check if the path points to an image or video
-        is_video = any(
-            path.lower().endswith(ext) for ext in [".mp4", ".avi", ".mov", ".mkv"]
-        )
-
-        if is_video:
-            reader = imageio.get_reader(path)
-            orig_num_input_frames = reader.count_frames()
+        num_input_frames = orig_num_input_frames = get_media_num_frames(path)
+        if hasattr(pipeline, "trim_conditioning_sequence") and callable(
+            getattr(pipeline, "trim_conditioning_sequence")
+        ):
             num_input_frames = pipeline.trim_conditioning_sequence(
                 start_frame, orig_num_input_frames, num_frames
             )
-            if num_input_frames < orig_num_input_frames:
-                logger.warning(
-                    f"Trimming conditioning video {path} from {orig_num_input_frames} to {num_input_frames} frames."
-                )
-
-            # Read and preprocess the relevant frames from the video file.
-            frames = []
-            for i in range(num_input_frames):
-                frame = Image.fromarray(reader.get_data(i))
-                frame_tensor = load_image_to_tensor_with_resize_and_crop(
-                    frame, height, width
-                )
-                frame_tensor = torch.nn.functional.pad(frame_tensor, padding)
-                frames.append(frame_tensor)
-            reader.close()
-
-            # Stack frames along the temporal dimension
-            video_tensor = torch.cat(frames, dim=2)
-            conditioning_items.append(
-                ConditioningItem(video_tensor, start_frame, strength)
+        if num_input_frames < orig_num_input_frames:
+            logger.warning(
+                f"Trimming conditioning video {path} from {orig_num_input_frames} to {num_input_frames} frames."
             )
-        else:  # Input image
+
+        media_tensor = load_media_file(
+            media_path=path,
+            height=height,
+            width=width,
+            max_frames=num_input_frames,
+            padding=padding,
+            just_crop=True,
+        )
+        conditioning_items.append(ConditioningItem(media_tensor, start_frame, strength))
+    return conditioning_items
+
+
+def get_media_num_frames(media_path: str) -> int:
+    is_video = any(
+        media_path.lower().endswith(ext) for ext in [".mp4", ".avi", ".mov", ".mkv"]
+    )
+    num_frames = 1
+    if is_video:
+        reader = imageio.get_reader(media_path)
+        num_frames = reader.count_frames()
+        reader.close()
+    return num_frames
+
+
+def load_media_file(
+    media_path: str,
+    height: int,
+    width: int,
+    max_frames: int,
+    padding: tuple[int, int, int, int],
+    just_crop: bool = False,
+) -> torch.Tensor:
+    is_video = any(
+        media_path.lower().endswith(ext) for ext in [".mp4", ".avi", ".mov", ".mkv"]
+    )
+    if is_video:
+        reader = imageio.get_reader(media_path)
+        num_input_frames = min(reader.count_frames(), max_frames)
+
+        # Read and preprocess the relevant frames from the video file.
+        frames = []
+        for i in range(num_input_frames):
+            frame = Image.fromarray(reader.get_data(i))
             frame_tensor = load_image_to_tensor_with_resize_and_crop(
-                path, height, width
+                frame, height, width, just_crop=just_crop
             )
             frame_tensor = torch.nn.functional.pad(frame_tensor, padding)
-            conditioning_items.append(
-                ConditioningItem(frame_tensor, start_frame, strength)
-            )
+            frames.append(frame_tensor)
+        reader.close()
 
-    return conditioning_items
+        # Stack frames along the temporal dimension
+        media_tensor = torch.cat(frames, dim=2)
+    else:  # Input image
+        media_tensor = load_image_to_tensor_with_resize_and_crop(
+            media_path, height, width, just_crop=just_crop
+        )
+        media_tensor = torch.nn.functional.pad(media_tensor, padding)
+    return media_tensor
 
 
 if __name__ == "__main__":

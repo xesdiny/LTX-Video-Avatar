@@ -6,6 +6,8 @@ import json
 import datetime
 import argparse
 import os
+from typing import List
+
 import torch
 import gradio as gr
 from pathlib import Path
@@ -36,7 +38,7 @@ REQUESTS_FILE_PREFIX = 'ltx_request_'
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Inference Gradio for LTX")
-    parser.add_argument("--config_file", type=str, default="config/gradio_config.yaml")
+    parser.add_argument("--pipeline_config", type=str, default="config/gradio_config.yaml")
     parser.add_argument("--output_dir", type=str, default="outputs")
     parser.add_argument("--log_dir", type=str, default="outputs/log")
     parser.add_argument("--port", type=int, default=11238)
@@ -68,24 +70,22 @@ class LTXGenerator:
         if self.local_rank == 0:
             os.makedirs(self.output_dir, exist_ok=True)
         # env openai
-        print(f'{config.prompt_enhancer_image_caption_model_openapi_url=}')
-        print(f'{config.safetensors_name=}')
         os.environ.setdefault("OPENAI_UNDERSTAND_URL", config.prompt_enhancer_image_caption_model_openapi_url)
         os.environ.setdefault("OPENAI_UNDERSTAND_API_KEY", config.prompt_enhancer_image_caption_model_openapi_key)
-        # 初始化 Ltx
+        # init Ltx
 
         self.pipe = create_ltx_video_pipeline(
-            ckpt_path=config.ckpt_path,
-            safetensors_name=config.safetensors_name,
+            ckpt_path=config.checkpoint_path,
             precision=config.precision,
             text_encoder_model_name_or_path=config.text_encoder_model_name_or_path,
             sampler=config.sampler if 'sampler' in config else None,
             device='cuda:{}'.format(self.local_rank) if self.local_rank > -1 else 'cpu',
             offload_to_cpu=config.offload_to_cpu,
             enhance_prompt=False,
-            prompt_enhancer_image_caption_model_openapi_url=config.prompt_enhancer_image_caption_model_openapi_url,
+            prompt_enhancer_api=config.prompt_enhancer_api,
             wav2vec_model_path=config.wav2vec_model_path,
             audio_proj_path=config.audio_proj_path,
+            transformer_type=config.transformer_type,
         )
         parallelize_ltx(self.pipe)
         self.device = self.pipe._execution_device
@@ -132,7 +132,11 @@ class LTXGenerator:
             generate_parse = argparse.ArgumentParser(description="Ltx")
             generate_parse = add_sampling_config_args(generate_parse)
             generate_parse = add_common_config_args(generate_parse)
-            generate_args, args_list = generate_parse.parse_known_args()
+            generate_args, args_list = generate_parse.parse_known_args(args=['--pipeline_config', self.config_file])
+            if isinstance(generate_args.skip_block_list, int):
+                generate_args.skip_block_list = [int(generate_args.skip_block_list)]
+            elif isinstance(generate_args.skip_block_list, List):
+                generate_args.skip_block_list = [int(i) for i in generate_args.skip_block_list]
             generate_args.offload_to_cpu = True
             generate_args.prompt = prompt
             generate_args.negative_prompt = negative_prompt
@@ -159,6 +163,7 @@ class LTXGenerator:
                 if self.output_dir
                 else Path(f"outputs/{datetime.datetime.today().strftime('%Y-%m-%d')}")
             )
+
             # 2. 执行生成流程
             output_filename_list = infer(factory=self.pipe, args=generate_args, rank=self.local_rank)
 
@@ -271,7 +276,7 @@ def process_inputs(image_path: str,
 
 
 def create_gradio_server(args):
-    generator = LTXGenerator(config_file=args.config_file,
+    generator = LTXGenerator(config_file=args.pipeline_config,
                              output_folder=args.output_dir)
 
     queue_state = QueueState()
@@ -322,7 +327,7 @@ def create_gradio_server(args):
                         beautiful_prompt_btn = gr.Button("美化提示")
 
                     num_frames = gr.Slider(label="Video Length",
-                                           value=49,
+                                           value=97,
                                            minimum=9,
                                            maximum=153,
                                            step=8)
@@ -514,7 +519,6 @@ def create_gradio_server(args):
 
         def process_with_status(image_path: str,
                                 prompt: str,
-                                zh_prompt: str,
                                 negative_prompt: str,
                                 wav_path: str,
                                 generate_num: int = 1,
@@ -623,7 +627,7 @@ def create_gradio_server(args):
         submit_btn.click(
             fn=process_with_status,
             inputs=[
-                image_input, prompt_input, zh_prompt, negative_prompt, audio_input, generate_num, seed,
+                image_input, prompt_input, negative_prompt, audio_input, generate_num, seed,
                 num_frames, text_guidance_scale,
                 audio_guidance_scale_start, audio_guidance_scale_end, audio_start_percent, audio_end_percent,
                 fps_slider, width_slider, height_slider

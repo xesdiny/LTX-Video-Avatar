@@ -169,8 +169,7 @@ def main():
 
         # 3. 创建pipeline并添加分布式能力
         factory = create_ltx_video_pipeline(
-            ckpt_path=args.ckpt_path,
-            safetensors_name=args.safetensors_name,
+            ckpt_path=args.checkpoint_path,
             precision=args.precision,
             text_encoder_model_name_or_path=args.text_encoder_model_name_or_path,
             sampler=args.sampler,
@@ -219,7 +218,7 @@ def infer(
     # 3. 调整维度
     height_padded = ((args.height - 1) // 32 + 1) * 32
     width_padded = ((args.width - 1) // 32 + 1) * 32
-    num_frames_padded = ((args.num_frames - 2) // 8 + 1) * 8 + 1
+    args.num_frames = num_frames_padded = ((args.num_frames - 2) // 8 + 1) * 8 + 1
 
     padding = calculate_padding(args.height, args.width, height_padded, width_padded)
 
@@ -280,7 +279,6 @@ def infer(
         )
 
     # 6. 设置空间时序引导
-    skip_block_list = [int(x.strip()) for x in args.stg_skip_layers.split(",")]
     if args.stg_mode.lower() == "stg_av" or args.stg_mode.lower() == "attention_values":
         skip_layer_strategy = SkipLayerStrategy.AttentionValues
     elif args.stg_mode.lower() == "stg_as" or args.stg_mode.lower() == "attention_skip":
@@ -294,15 +292,11 @@ def infer(
 
     # 7. 准备pipeline输入
     sample = {
-        "prompt": args.prompt,
         "prompt_attention_mask": None,
-        "negative_prompt": args.negative_prompt,
         "negative_prompt_attention_mask": None,
 
     }
     print(f"[rank {rank}] {args.wav_path=}")
-    if args.wav_path is not None:
-        sample["wav_path"] = args.wav_path
 
     device = factory._execution_device or get_device()
     if isinstance(args.seed, int):
@@ -317,44 +311,25 @@ def infer(
             f"input seed {args.seed} is Illegal."
         )
     print(f"{args=}")
+    del args.device
+    del args.height
+    del args.width
     # 8. 执行推理
     images = factory(
-        num_inference_steps=args.num_inference_steps,
-        num_images_per_prompt=args.num_images_per_prompt,
-        guidance_scale=args.guidance_scale,
-        audio_guidance_scale_start=args.audio_guidance_scale_start,
-        audio_guidance_scale_end=args.audio_guidance_scale_end,
-        audio_start_percent=args.audio_start_percent,
-        audio_end_percent=args.audio_end_percent,
         skip_layer_strategy=skip_layer_strategy,
-        skip_block_list=skip_block_list,
-        stg_scale=args.stg_scale,
-        do_rescaling=args.stg_rescale != 1,
-        rescaling_scale=args.stg_rescale,
         generator=generator,
         output_type="pt",
         callback_on_step_end=None,
         height=height_padded,
         width=width_padded,
-        num_frames=num_frames_padded,
-        frame_rate=args.frame_rate,
         **sample,
         conditioning_items=conditioning_items,
         is_video=True,
         vae_per_channel_normalize=True,
-        image_cond_noise_scale=args.image_cond_noise_scale,
-        decode_timestep=args.decode_timestep,
-        decode_noise_scale=args.decode_noise_scale,
         mixed_precision=(args.precision == "mixed_precision"),
-        offload_to_cpu=args.offload_to_cpu,
         device=device,
         enhance_prompt=enhance_prompt,
-        prompt_enhancer_api=args.prompt_enhancer_api,
-        prompt_enhancer_image_caption_model_openapi_url=args.prompt_enhancer_image_caption_model_openapi_url,
-        prompt_enhancer_image_caption_model_openapi_key=args.prompt_enhancer_image_caption_model_openapi_key,
-        text_encoder_max_tokens=256,
-        stochastic_sampling=args.stochastic_sampling,
-        transformer_type=args.transformer_type,
+        **vars(args),
     ).images
 
     if rank == 0:
@@ -408,7 +383,7 @@ def infer(
                         video.append_data(frame)
 
                 if args.wav_path is not None:
-                    resolution_str = f'{width}x{height}'
+                    resolution_str = f'{width_padded}x{height_padded}'
                     save_has_audio_video_path = str(output_filename).replace('.mp4', '_has_audio.mp4')
                     obs_wav_path = args.wav_path[0] if isinstance(args.wav_path, list) else args.wav_path
                     os.system(
