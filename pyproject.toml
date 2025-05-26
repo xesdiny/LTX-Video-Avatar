@@ -30,8 +30,13 @@ dependencies = [
 inference-script = [
     "accelerate",
     "matplotlib",
-    "imageio[ffmpeg]"
+    "imageio[ffmpeg]",
+    "av",
+    "opencv-python"
 ]
 test = [
     "pytest",
 ]
+
+[tool.setuptools.packages.find]
+include = ["ltx_video*"]

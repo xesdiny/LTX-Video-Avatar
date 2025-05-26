@@ -107,18 +107,52 @@ mkdir -p assets/examples
 创建配置文件 `config/gradio_config.yaml`：
 
 ```yaml
-ckpt_path: "checkpoints/LTX-Video"
-safetensors_name: "20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
-precision: "bfloat16"
+pipeline_type: base
+
+checkpoint_path: "checkpoints/LTX-Video/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
+stg_scale: 1
+rescaling_scale: 0.7
+skip_block_list: [19]
+num_inference_steps: 40
+stg_mode: "attention_values"
+decode_timestep: 0.025
+decode_noise_scale: 0.0125
 text_encoder_model_name_or_path: "checkpoints/PixArt-XL-2-1024-MS"
+precision: "bfloat16"
+sampler: "from_checkpoint" # options: "uniform", "linear-quadratic", "from_checkpoint"
+prompt_enhancement_words_threshold: 50
+stochastic_sampling: false
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
 audio_proj_path: "checkpoints/audio_proj"
-sampler: null
-offload_to_cpu: true
-prompt_enhancer_api: false
+
+
+offload_to_cpu: True
+prompt_enhancer_api: True
 prompt_enhancer_image_caption_model_openapi_url: "http://localhost:8001/v1"
 prompt_enhancer_image_caption_model_openapi_key: "token-abc456"
 transformer_type: "diffusers"
+```
+
+创建配置文件 `config/ltxv-2b-0.9.6-dev-audio.yaml`：
+```yaml
+pipeline_type: base
+checkpoint_path: "checkpoints/LTX-Video/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
+guidance_scale: 3
+stg_scale: 1
+rescaling_scale: 0.7
+skip_block_list: [19]
+num_inference_steps: 40
+stg_mode: "attention_values"
+decode_timestep: 0.025
+decode_noise_scale: 0.0125
+text_encoder_model_name_or_path: "checkpoints/PixArt-XL-2-1024-MS"
+precision: "bfloat16"
+sampler: "from_checkpoint"
+prompt_enhancement_words_threshold: 50
+stochastic_sampling: false
+wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
+audio_proj_path: "checkpoints/audio_proj"
+
 ```
 
 ## 5. 使用方式
@@ -130,12 +164,10 @@ transformer_type: "diffusers"
 EX_PROMPT=`cat assets/examples/20250313-202115-1.txt`
 EX_IMG_PATH=assets/examples/20250313-202115-1.jpg
 EX_AUDIO_PATH=assets/examples/candy.wav
-python inference.py \
-    --ckpt_path checkpoints/LTX-Video \
-    --safetensors_name 20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors \
-    --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
-    --wav2vec_model_path checkpoints/wav2vec2-base-960h \
-    --audio_proj_path checkpoints/audio_proj \
+NCCL_P2P_DISABLE="1" NCCL_IB_DISABLE="1" python inference.py \
+    --pipeline_config configs/ltxv-2b-0.9.6-dev-audio.yaml \
+    --offload_to_cpu \
+    --prompt_enhancer_api \
     --conditioning_media_paths $EX_IMG_PATH \
     --conditioning_start_frames 0 \
     --prompt "$EX_PROMPT" \
@@ -148,10 +180,10 @@ python inference.py \
 #### 分布式推理
 ##### 無音頻（3卡并行）
 ```bash
-torchrun --nproc_per_node=3 inference_parallel.py \
-    --ckpt_path checkpoints/LTX-Video \
-    --safetensors_name 20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors \
-    --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
+torchrun --nproc_per_node=3 --master-port=29501 inference_parallel.py \
+    --pipeline_config configs/ltxv-2b-0.9.6-dev-audio.yaml \
+    --offload_to_cpu \
+    --prompt_enhancer_api \
     --conditioning_media_paths $EX_IMG_PATH \
     --conditioning_start_frames 0 \
     --prompt "$EX_PROMPT" \
@@ -162,12 +194,10 @@ torchrun --nproc_per_node=3 inference_parallel.py \
 
 ##### 包含音頻模塊（4卡并行）
 ```bash
-torchrun --nproc_per_node=4 inference_parallel.py \
-    --ckpt_path checkpoints/LTX-Video \
-    --safetensors_name 20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors \
-    --text_encoder_model_name_or_path checkpoints/PixArt-XL-2-1024-MS \
-    --wav2vec_model_path checkpoints/wav2vec2-base-960h \
-    --audio_proj_path checkpoints/audio_proj \
+torchrun --nproc_per_node=4 --master-port=29501 inference_parallel.py \
+    --pipeline_config configs/ltxv-2b-0.9.6-dev-audio.yaml \
+    --offload_to_cpu \
+    --prompt_enhancer_api \
     --conditioning_media_paths $EX_IMG_PATH \
     --conditioning_start_frames 0 \
     --prompt "$EX_PROMPT" \
@@ -198,13 +228,13 @@ CUDA_VISIBLE_DEVICES="6" python  -m vllm.entrypoints.openai.api_server \
 ```bash
 # 启动单卡分布式Gradio服务
 torchrun --nproc_per_node=1 app_demo.py \
-    --config_file config/gradio_config.yaml \
+    --pipeline_config config/gradio_config.yaml \
     --output_dir outputs 
     
 
 # 启动4卡分布式Gradio服务
 torchrun --nproc_per_node=4 app_demo.py \
-    --config_file config/gradio_config.yaml \
+    --pipeline_config config/gradio_config.yaml \
     --output_dir outputs 
 ```
 

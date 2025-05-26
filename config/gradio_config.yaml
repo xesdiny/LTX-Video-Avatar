@@ -1,24 +1,28 @@
-ckpt_path: "checkpoints/LTX-Video"
-#safetensors_name: "20250507_15-09-54_epoch8_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
-#safetensors_name: "20250507_15-09-54_epoch2_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
-#safetensors_name: "20250507_15-09-54_global_step13675_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
-#safetensors_name: "20250507_15-09-54_epoch10_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
-#safetensors_name: "20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
-#safetensors_name: "20250519_05-45-34_epoch2_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
-#safetensors_name: "20250519_05-45-34_epoch4_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
-safetensors_name: "20250519_05-45-34_epoch6_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+pipeline_type: base
 
-precision: "bfloat16"
+#checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch10_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
+stg_scale: 1
+rescaling_scale: 0.7
+skip_block_list: [19]
+num_inference_steps: 40
+stg_mode: "attention_values"
+decode_timestep: 0.025
+decode_noise_scale: 0.0125
 text_encoder_model_name_or_path: "checkpoints/PixArt-XL-2-1024-MS"
+precision: "bfloat16"
+sampler: "from_checkpoint" # options: "uniform", "linear-quadratic", "from_checkpoint"
+prompt_enhancement_words_threshold: 50
+stochastic_sampling: false
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
-#audio_proj_path: "checkpoints/audio_proj"
-#audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch2_audio_proj_2048"
-#audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch4_audio_proj_2048"
-audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch6_audio_proj_2048"
+#audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch10_audio_proj_2048"
+#audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_audio_proj_dim_2048"
+audio_proj_path: "checkpoints/audio_proj"
 
 
-sampler: null
 offload_to_cpu: True
+prompt_enhancer_api: True
 prompt_enhancer_image_caption_model_openapi_url: "http://localhost:8001/v1"
 prompt_enhancer_image_caption_model_openapi_key: "token-abc456"
 transformer_type: "diffusers"
