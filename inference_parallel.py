@@ -14,7 +14,7 @@ import numpy as np
 
 from arguments import get_args
 from inference import create_ltx_video_pipeline, calculate_padding, prepare_conditioning, \
-    get_unique_filename, seed_everething
+    get_unique_filename, seed_everething, create_ltx_video_lora
 from ltx_video.pipelines.pipeline_ltx_video import LTXVideoPipeline
 from ltx_video.utils.skip_layer_strategy import SkipLayerStrategy
 
@@ -179,12 +179,21 @@ def main():
             prompt_enhancer_api=args.prompt_enhancer_api,
             prompt_enhancer_image_caption_model_name_or_path=args.prompt_enhancer_image_caption_model_name_or_path,
             prompt_enhancer_llm_model_name_or_path=args.prompt_enhancer_llm_model_name_or_path,
-            transformer_path=args.transformer_path,
-            transformer_type=args.transformer_type,
             wav2vec_model_path=args.wav2vec_model_path,
             audio_proj_path=args.audio_proj_path,
+            vocal_separator_model=args.vocal_separator_model,
+            wav2vec_feature_mode=args.wav2vec_feature_mode,
+            window_range=args.window_range,
+            transformer_path=args.transformer_path,
+            transformer_type=args.transformer_type,
         )
-
+        create_ltx_video_lora(
+            factory,
+            lora_model_name_or_path_or_dict=args.get("lora_model_name_or_path_or_dict", None),
+            lora_adapter_name=args.get('lora_adapter_name', "test"),
+            fuse_lora=args.get('fuse_lora', False),
+            lora_scale=args.get('lora_scale', 0.7)
+        )
         parallelize_ltx(factory)
 
         # 4. 执行推理

@@ -1,6 +1,8 @@
 import argparse
 from typing import Optional, List
 from pathlib import Path
+
+import ast
 import yaml
 
 def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -44,6 +46,24 @@ def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         default=None,
         help="Local path or model identifier for wav2vec. Defaults to pretrained model  memoavatar/memo  in `audio_proj` file on Hugging Face.",
     )
+    parser.add_argument(
+        "--vocal_separator_model",
+        type=str,
+        default=None,
+        help="",
+    )
+    parser.add_argument(
+        "--wav2vec_feature_mode",
+        type=str,
+        default="all_hidden_status",
+        help="",
+    )
+    parser.add_argument(
+        "--window_range",
+        type=tuple,
+        default=(-2, 3),
+        help="",
+    )
 
     # Prompt enhancement
     parser.add_argument(
@@ -57,6 +77,12 @@ def add_model_config_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         type=str,
         default="unsloth/Llama-3.2-3B-Instruct",
         help="Path to the LLM model, default is Llama-3.2-3B-Instruct, but you can use other models like Llama-3.1-8B-Instruct, or other models supported by Hugging Face",
+    )
+
+    parser.add_argument(
+        "--disable_lora_adapter",
+        action="store_true",
+        help="",
     )
 
     parser.add_argument(
@@ -363,6 +389,12 @@ def get_args(args_list=None, parser=None):
         args.wav2vec_model_path = pipeline_config["wav2vec_model_path"]
     if "audio_proj_path" in pipeline_config:
         args.audio_proj_path = pipeline_config["audio_proj_path"]
+    if "vocal_separator_model" in pipeline_config:
+        args.vocal_separator_model = pipeline_config["vocal_separator_model"]
+    if "wav2vec_feature_mode" in pipeline_config:
+        args.wav2vec_feature_mode = pipeline_config["wav2vec_feature_mode"]
+    if "window_range" in pipeline_config:
+        args.window_range = ast.literal_eval(pipeline_config["window_range"])
 
     # 2. infer默认参数为空时，使用pipeline_config中的配置
     if "prompt_enhancer_image_caption_model_name_or_path" in pipeline_config:

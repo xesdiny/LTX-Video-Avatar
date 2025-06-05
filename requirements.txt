@@ -14,7 +14,7 @@ openai==1.55.0
 pillow>=10.2.0
 safetensors==0.4.5
 sentencepiece==0.2.0
-transformers==4.48.3
+transformers==4.51.3
 vllm==0.6.4.post1
 yunchang==0.6.0
 xformers==0.0.28.post3

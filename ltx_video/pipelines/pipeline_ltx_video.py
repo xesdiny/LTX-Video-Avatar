@@ -319,7 +319,7 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
                                             audio_adapter_features_shape: Union[Tuple,torch.Size],
                                             window_size: int = 8,
                                             stride: int = 8,
-                                            first_frame_value: int =0):
+                                            first_frame_value: int = 1):
         assert (audio_adapter_features_shape[1] - 1) % 8 == 0
         # 获取 latents_frames 和 pix_frames
         latents_frames = latent_shape[2]
@@ -331,13 +331,16 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
         # 特殊处理第 0 帧
         attention_mask[0, 0] = first_frame_value  # 第 0 帧的掩码为 [1, 0, 0, ..., 0]
 
-        # 填充其他帧的掩码
-        for i in range(1, latents_frames):
-            start = (i - 1) * stride + 1  # 从第 1 帧开始，步幅为 stride
-            end = start + window_size
-            if end > pix_frames:
-                end = pix_frames
-            attention_mask[i, start:end] = 1
+        # 使用向量化操作填充其他帧的掩码
+        indices = torch.arange(1, latents_frames)
+        starts = (indices - 1) * stride + 1
+        ends = torch.minimum(starts + window_size, torch.tensor(pix_frames))
+
+        # 创建掩码矩阵
+        mask_indices = torch.arange(pix_frames).unsqueeze(0)  # [1, pix_frames]
+        frame_ranges = (mask_indices >= starts.unsqueeze(1)) & (
+                    mask_indices < ends.unsqueeze(1))  # [latents_frames-1, pix_frames]
+        attention_mask[1:] = frame_ranges.int()
 
         # 扩展 attention_mask 到目标形状
         batch_size = latent_shape[0]
@@ -345,15 +348,16 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
         width = latent_shape[4]
         context_len = audio_adapter_features_shape[2]
 
-        # 扩展 latents_frames 和 pix_frames 维度
-        attention_mask_expanded = attention_mask.unsqueeze(0)  # [1, latents_frames, pix_frames]
+        attention_mask_expand = torch.ones((batch_size, latents_frames, height, width, context_len, pix_frames),
+                                           dtype=torch.int)
 
-        # 重复 height * width 和 context_len 维度
-        attention_mask_expanded = attention_mask_expanded.repeat(batch_size, height * width, context_len)
+        # 使用广播和索引操作替代for循环
+        attention_mask_expand = attention_mask_expand * attention_mask.unsqueeze(0).unsqueeze(2).unsqueeze(3).unsqueeze(
+            4)
 
-        # 最终形状为 [batch_size,  latents_frames * height * width, pix_frames * context_len]
-        attention_mask_final = attention_mask_expanded.view(batch_size, latents_frames * height * width,
-                                                            pix_frames * context_len)
+        # 重塑为最终形状
+        attention_mask_final = attention_mask_expand.reshape(batch_size, latents_frames * height * width,
+                                                             pix_frames * context_len)
 
         return attention_mask_final
 
@@ -575,6 +579,7 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
                 audio_emb, emb_length = self.audio_encoder(wav_path,
                                                            fps=frame_rate,
                                                            speech_np_array=None,
+                                                           audio_feature=None,
                                                            sample_rate=16000,
                                                            num_generated_frames_per_clip=self.video_scale_factor,
                                                            do_vocal_separator=None,
@@ -583,8 +588,8 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
                                     )
                 if emb_length != audio_num_frames:
                     logger.warning(f'wav file: {wav_path} wav2vec feature len: {emb_length}!= {audio_num_frames},be clipped.')
-                    audio_emb = audio_emb[:audio_num_frames,...]
-                audio_feature_embeds[i] = audio_emb
+                    audio_emb = audio_emb[:,:audio_num_frames,...]
+                audio_feature_embeds[i] = audio_emb[0]
 
         if audio_feature_attention_mask is None:
             assert isinstance(audio_feature_embeds, torch.Tensor)
@@ -641,8 +646,8 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
                                                                        do_proj_adapter=True,
                                                                        concat_surrounding_frames=True,
                                                                        )
-                emtpy_audio_emb = emtpy_audio_emb[:audio_num_frames, ...]
-            emtpy_audio_feature_embeds = emtpy_audio_emb.unsqueeze(0).repeat(batch_size,1, 1, 1)
+                emtpy_audio_emb = emtpy_audio_emb[:,:audio_num_frames, ...]
+            emtpy_audio_feature_embeds = emtpy_audio_emb.repeat(batch_size,1, 1, 1)
 
             if emtpy_audio_feature_attention_mask is None:
                 assert isinstance(emtpy_audio_feature_embeds, torch.Tensor)
@@ -1493,6 +1498,12 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
         if self.transformer.device != device:
             self.transformer = self.transformer.to(device)
 
+        # 8. use lora
+        if disable_lora_adapter := kwargs.get('disable_lora_adapter', False):
+            self.transformer.disable_adapters()
+            if fuse_lora := kwargs.get('disable_lora_adapter', False):
+                self.transformer.unfuse_lora()
+            print(f"{disable_lora_adapter=} on transformer.")
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in enumerate(timesteps):
                 if conditioning_mask is not None and image_cond_noise_scale > 0.0:

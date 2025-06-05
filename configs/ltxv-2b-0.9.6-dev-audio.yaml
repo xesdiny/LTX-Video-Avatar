@@ -1,7 +1,9 @@
 pipeline_type: base
 #checkpoint_path: "/mnt/nfs/prd-llm-15/data2/nidongwang/tmp/weight/LTX-Video/ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
 #checkpoint_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_epoch8_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
-checkpoint_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_epoch10_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#checkpoint_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+checkpoint_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_global_step17894_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+
 guidance_scale: 3
 stg_scale: 1
 rescaling_scale: 0.7
@@ -20,5 +22,11 @@ stochastic_sampling: false
 wav2vec_model_path: "/mnt/nfs/prd-llm-15/data2/nidongwang/tmp/weight/wav2vec2-base-960h"
 #audio_proj_path: "/mnt/nfs/prd-llm-15/data2/nidongwang/tmp/weight/LTX-Video/audio_proj_dim_2048"
 #audio_proj_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_epoch8_audio_proj_2048"
-audio_proj_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_epoch10_audio_proj_2048"
+#audio_proj_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_global_step11150_audio_proj_dim_2048"
+#audio_proj_path: "/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/LTX-Video/checkpoints/LTX-Video/20250519_05-45-34_global_step17894_audio_proj_dim_2048"
+audio_proj_path: '/mnt/nfs/prd-llm-15/data1/nidongwang/tmp/code/diffusion-pipe/checkpoints/fantasytalking_audio_proj_model'
 
+vocal_separator_model: "/mnt/nfs/prd-llm-15/data2/nidongwang/tmp/weight/audio-separator-models/model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"
+
+wav2vec_feature_mode: "last_hidden_status"
+window_range: (0,1)

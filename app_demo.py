@@ -8,6 +8,7 @@ import argparse
 import os
 from typing import List
 
+import ast
 import torch
 import gradio as gr
 from pathlib import Path
@@ -22,7 +23,7 @@ from xfuser.core.distributed import (
 from diffusers.utils import logging as diffusers_loggin
 
 from arguments import add_sampling_config_args, add_common_config_args
-from inference import create_ltx_video_pipeline
+from inference import create_ltx_video_pipeline, create_ltx_video_lora
 from inference_parallel import parallelize_ltx, infer
 from ltx_video.utils.gradio_utils import read_recent_logs, setup_logger, beautiful_prompt_translate_fn, \
     understand_prompt_by_open_api_fn, change_ratio_fn, QueueState, CacheCleaner
@@ -85,7 +86,17 @@ class LTXGenerator:
             prompt_enhancer_api=config.prompt_enhancer_api,
             wav2vec_model_path=config.wav2vec_model_path,
             audio_proj_path=config.audio_proj_path,
+            vocal_separator_model=config.get('vocal_separator_model', None),
+            wav2vec_feature_mode=config.get('wav2vec_feature_mode', 'all_hidden_status'),
+            window_range=ast.literal_eval(config["window_range"]) if 'window_range' in config else (-2, 3),
             transformer_type=config.transformer_type,
+        )
+        create_ltx_video_lora(
+            self.pipe,
+            lora_model_name_or_path_or_dict=config.get("lora_model_name_or_path_or_dict", None),
+            lora_adapter_name=config.get('lora_adapter_name', "test"),
+            fuse_lora=config.get('fuse_lora', False),
+            lora_scale=config.get('lora_scale', 0.7)
         )
         parallelize_ltx(self.pipe)
         self.device = self.pipe._execution_device
