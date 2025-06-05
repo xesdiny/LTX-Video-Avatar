@@ -5,7 +5,7 @@ from pathlib import Path
 
 from accelerate import cpu_offload_with_hook
 from diffusers.utils import logging
-from typing import Optional, List, Union
+from typing import Optional, List, Union, SupportsIndex
 import yaml
 
 import imageio
@@ -219,6 +219,9 @@ def create_ltx_video_pipeline(
         prompt_enhancer_llm_model_name_or_path: Optional[str] = None,
         wav2vec_model_path: Optional[str] = None,
         audio_proj_path: Optional[str] = None,
+        vocal_separator_model: Optional[str] = None,
+        wav2vec_feature_mode: Optional[str] = 'all_hidden_status',
+        window_range: Optional[SupportsIndex] = (-2, 3),
         transformer_type: Optional[str] = 'diffusers',
         transformer_path: Optional[str] = None,
 ) -> LTXVideoPipeline:
@@ -284,8 +287,10 @@ def create_ltx_video_pipeline(
 
     if wav2vec_model_path is not None and audio_proj_path is not None:
         audio_encoder = MemoProcessAudio(wav2vec_model_path,
-                                         vocal_separator_model=None,
+                                         vocal_separator_model=vocal_separator_model,
                                          wav2vec_proj_model=audio_proj_path,
+                                         window_range=window_range,
+                                         wav2vec_feature_mode=wav2vec_feature_mode,
                                          device=device)
     else:
         audio_encoder = None
@@ -343,6 +348,21 @@ def create_ltx_video_pipeline(
     pipeline = LTXVideoPipeline(**submodel_dict)
     return pipeline
 
+
+def create_ltx_video_lora(pipeline: LTXVideoPipeline,
+                          lora_model_name_or_path_or_dict: str =None,
+                          lora_adapter_name: str = None,
+                          fuse_lora: bool = False,
+                          lora_scale: float = 0.7,
+                          ):
+    if lora_model_name_or_path_or_dict:
+        pipeline.load_lora_weights(pretrained_model_name_or_path_or_dict=lora_model_name_or_path_or_dict,
+                                   adapter_name=lora_adapter_name,
+                                   hotswap=True)
+        if fuse_lora:
+            pipeline.fuse_lora(components=["transformer"], lora_scale=lora_scale)
+        print(f"Lora Weight:{lora_model_name_or_path_or_dict} {fuse_lora=}")
+        pipeline.transformer._hf_peft_config_loaded = True
 
 def create_latent_upsampler(latent_upsampler_model_path: str, device: str):
     latent_upsampler = LatentUpsampler.from_pretrained(latent_upsampler_model_path)
@@ -483,6 +503,7 @@ def infer(
     pipeline = create_ltx_video_pipeline(
         ckpt_path=ltxv_model_path,
         precision=kwargs["precision"],
+        device=kwargs.get("device", 'cuda'),
         text_encoder_model_name_or_path=kwargs["text_encoder_model_name_or_path"],
         sampler=kwargs["sampler"],
         offload_to_cpu=offload_to_cpu,
@@ -492,8 +513,18 @@ def infer(
         prompt_enhancer_llm_model_name_or_path=kwargs.get("prompt_enhancer_llm_model_name_or_path", None),
         wav2vec_model_path=kwargs.get("wav2vec_model_path", None),
         audio_proj_path=kwargs.get("audio_proj_path", None),
+        vocal_separator_model=kwargs.get("vocal_separator_model", None),
+        wav2vec_feature_mode=kwargs.get("wav2vec_feature_mode",  'all_hidden_status'),
+        window_range=kwargs.get("window_range", (-2,3)),
         transformer_type=transformer_type,
         transformer_path=kwargs.get("transformer_path", None),
+    )
+    create_ltx_video_lora(
+        pipeline,
+        lora_model_name_or_path_or_dict=kwargs.get("lora_model_name_or_path_or_dict", None),
+        lora_adapter_name=kwargs.get('lora_adapter_name', "test"),
+        fuse_lora=kwargs.get('fuse_lora', False),
+        lora_scale=kwargs.get('lora_scale', 0.7)
     )
 
     if kwargs["pipeline_type"] == "multi-scale":
@@ -516,14 +547,6 @@ def infer(
             padding=padding,
         )
 
-    if lora_model_name_or_path_or_dict := kwargs.get("lora_model_name_or_path_or_dict", None):
-
-        pipeline.load_lora_weights(pretrained_model_name_or_path_or_dict=lora_model_name_or_path_or_dict,
-                                   adapter_name=kwargs.get('lora_adapter_name',"test"),
-                                   hotswap=True)
-        if fuse_lora := kwargs.get('fuse_lora',False):
-            pipeline.fuse_lora(components=["transformer"], lora_scale=kwargs.get('lora_scale', 0.7))
-        print( f"Lora Weight:{lora_model_name_or_path_or_dict} {fuse_lora=}")
     conditioning_items = (
         prepare_conditioning(
             conditioning_media_paths=conditioning_media_paths,

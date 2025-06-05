@@ -41,7 +41,7 @@ openai==1.55.0
 pillow>=10.4.0
 safetensors==0.4.5
 sentencepiece==0.2.0
-transformers==4.48.3
+transformers==4.51.3
 vllm==0.6.4.post1
 yunchang==0.6.0
 xformers==0.0.28.post3
@@ -67,30 +67,20 @@ export HF_ENDPOINT=https://hf-mirror.com
 
 
 # 攜帶Audio嵌入版本
-## DiT 權重 (3选1下载)
-cd LTX-Video
-=========================
-wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors
-=========================
-wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors
-=========================
-wget https://tc-nj-speech-pri-cdn.mobvoi.com/avatar/ltx_video/weight/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors
+## DiT 權重 
+# on project folder
+cd checkpoints/LTX-Video
+
+obsutil cp  obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/finetune/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors .
 
 cd ..
+## 特征適配器
+rm -rf audio_proj
+obsutil cp -r  -f obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/fantasytalking_audio_proj_model .
+mv fantasytalking_audio_proj_model audio_proj
+## 声音提纯器(可选)
+obsutil cp -r  -f obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/audio-separator-models .
 
-## 特征適配器 (3选1下载)
-mkdir audio_proj
-cd audio_proj
-=========================
-wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/memo/audio_proj/config.json
-wget http://mobvoi-oss/v1/ufile/mobvoi-speech-private/avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
-=========================
-wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/memo/audio_proj/config.json
-wget http://mobvoi-oss/v1/tencent/tc-nj-speech-pri-1324023246/avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
-=========================
-wget https://tc-nj-speech-pri-cdn.mobvoi.com//avatar/ltx_video/weight/memo/audio_proj/config.json
-wget https://tc-nj-speech-pri-cdn.mobvoi.com//avatar/ltx_video/weight/memo/audio_proj/diffusion_pytorch_model.safetensors
-cd ..
 
 # 增强prompt 需要下载模型文件
 ./hfd.sh Qwen/Qwen2.5-VL-7B-Instruct-AWQ
@@ -109,7 +99,7 @@ mkdir -p assets/examples
 ```yaml
 pipeline_type: base
 
-checkpoint_path: "checkpoints/LTX-Video/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
 stg_scale: 1
 rescaling_scale: 0.7
 skip_block_list: [19]
@@ -124,6 +114,10 @@ prompt_enhancement_words_threshold: 50
 stochastic_sampling: false
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
 audio_proj_path: "checkpoints/audio_proj"
+# `vocal_separator_model`如果下载可以设置，不然不用设置
+vocal_separator_model: "checkpoints/audio-separator-models/model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"
+wav2vec_feature_mode: "last_hidden_status"
+window_range: (0,1)
 
 
 offload_to_cpu: True
@@ -136,7 +130,7 @@ transformer_type: "diffusers"
 创建配置文件 `config/ltxv-2b-0.9.6-dev-audio.yaml`：
 ```yaml
 pipeline_type: base
-checkpoint_path: "checkpoints/LTX-Video/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
 guidance_scale: 3
 stg_scale: 1
 rescaling_scale: 0.7
@@ -152,6 +146,10 @@ prompt_enhancement_words_threshold: 50
 stochastic_sampling: false
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
 audio_proj_path: "checkpoints/audio_proj"
+# `vocal_separator_model`如果下载可以设置，不然不用设置
+vocal_separator_model: "checkpoints/audio-separator-models/model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"
+wav2vec_feature_mode: "last_hidden_status"
+window_range: (0,1)
 
 ```
 

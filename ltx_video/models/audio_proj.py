@@ -4,6 +4,19 @@ from einops import rearrange
 from torch import nn
 
 
+class AudioMLPProjModel(ModelMixin, ConfigMixin):
+    def __init__(self, audio_in_dim=768, cross_attention_dim=2048):
+        super().__init__()
+        self.context_tokens = 1
+        self.cross_attention_dim = self.output_dim = cross_attention_dim
+        self.proj = torch.nn.Linear(audio_in_dim, cross_attention_dim, bias=False)
+        self.norm = torch.nn.LayerNorm(cross_attention_dim)
+
+    def forward(self, audio_embeds):
+        context_tokens = self.proj(audio_embeds)
+        context_tokens = self.norm(context_tokens)
+        return context_tokens  # [B,L,C]
+
 class AudioProjModel(ModelMixin, ConfigMixin):
     def __init__(
         self,

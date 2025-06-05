@@ -1,8 +1,8 @@
 pipeline_type: base
 
-#checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch10_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
-#checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
-checkpoint_path: "checkpoints/LTX-Video/20250507_15-09-54_epoch12_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v2.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step17894_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#lora_model_name_or_path_or_dict: "checkpoints/LTX-Video/20250519_05-45-34_20250530_05-11-33_epoch4_lora"
+
 stg_scale: 1
 rescaling_scale: 0.7
 skip_block_list: [19]
@@ -16,9 +16,10 @@ sampler: "from_checkpoint" # options: "uniform", "linear-quadratic", "from_check
 prompt_enhancement_words_threshold: 50
 stochastic_sampling: false
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
-#audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_epoch10_audio_proj_2048"
-#audio_proj_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_audio_proj_dim_2048"
-audio_proj_path: "checkpoints/audio_proj"
+audio_proj_path: 'checkpoints/audio_proj'
+vocal_separator_model: "checkpoints/audio-separator-models/model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"
+wav2vec_feature_mode: "last_hidden_status"
+window_range: (0,1)
 
 
 offload_to_cpu: True
