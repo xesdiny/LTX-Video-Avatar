@@ -74,6 +74,8 @@ class LTXGenerator:
         os.environ.setdefault("OPENAI_UNDERSTAND_URL", config.prompt_enhancer_image_caption_model_openapi_url)
         os.environ.setdefault("OPENAI_UNDERSTAND_API_KEY", config.prompt_enhancer_image_caption_model_openapi_key)
         # init Ltx
+        self.ckpt_version = config.get('version', os.path.basename(config.checkpoint_path))
+        self.lora_version = config.get('lora_version', config.get("lora_model_name_or_path_or_dict", None))
 
         self.pipe = create_ltx_video_pipeline(
             ckpt_path=config.checkpoint_path,
@@ -308,6 +310,8 @@ def create_gradio_server(args):
     with gr.Blocks() as demo:
         gr.Markdown("# LTX-Video Generation")
         gr.Markdown("Upload an image with any aspect ratio smaller than 1K to generate a video.")
+        gr.Markdown(f"ckpt version: {generator.ckpt_version}")
+        gr.Markdown(f"Lora version: {generator.lora_version}")
 
         with gr.Row():
             with gr.Column():

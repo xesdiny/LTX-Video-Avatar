@@ -348,12 +348,12 @@ class LTXVideoPipeline(DiffusionPipeline,LTXVideoLoraLoaderMixin):
         width = latent_shape[4]
         context_len = audio_adapter_features_shape[2]
 
-        attention_mask_expand = torch.ones((batch_size, latents_frames, height, width, context_len, pix_frames),
+        attention_mask_expand = torch.ones((batch_size, latents_frames, height, width, pix_frames, context_len),
                                            dtype=torch.int)
 
         # 使用广播和索引操作替代for循环
         attention_mask_expand = attention_mask_expand * attention_mask.unsqueeze(0).unsqueeze(2).unsqueeze(3).unsqueeze(
-            4)
+            5)
 
         # 重塑为最终形状
         attention_mask_final = attention_mask_expand.reshape(batch_size, latents_frames * height * width,
