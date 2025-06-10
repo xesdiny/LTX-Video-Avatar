@@ -61,7 +61,8 @@ chmod a+x hfd.sh
 export HF_ENDPOINT=https://hf-mirror.com
 
 # 下载模型文件
-./hfd.sh Lightricks/LTX-Video
+#./hfd.sh Lightricks/LTX-Video
+mkdir LTX-Video
 ./hfd.sh PixArt-alpha/PixArt-XL-2-1024-MS
 ./hfd.sh facebook/wav2vec2-base-960h
 
@@ -69,15 +70,16 @@ export HF_ENDPOINT=https://hf-mirror.com
 # 攜帶Audio嵌入版本
 ## DiT 權重 
 # on project folder
-cd checkpoints/LTX-Video
+cd LTX-Video
 
-obsutil cp  obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/finetune/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors .
+obsutil cp  obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/finetune/20250609_04-43-46_epoch1_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors .
 
 cd ..
 ## 特征適配器
 rm -rf audio_proj
-obsutil cp -r  -f obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/fantasytalking_audio_proj_model .
-mv fantasytalking_audio_proj_model audio_proj
+obsutil cp -r  -f obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/finetune/20250609_04-43-46_epoch1_audio_proj_2048 .
+mv 20250609_04-43-46_epoch1_audio_proj_2048 audio_proj
+
 ## 声音提纯器(可选)
 obsutil cp -r  -f obs://hw-bj-alginfra-19801027472/AIGC/Avatar/model/audio-separator-models .
 
@@ -99,7 +101,7 @@ mkdir -p assets/examples
 ```yaml
 pipeline_type: base
 
-checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250609_04-43-46_epoch1_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
 stg_scale: 1
 rescaling_scale: 0.7
 skip_block_list: [19]
@@ -130,7 +132,7 @@ transformer_type: "diffusers"
 创建配置文件 `config/ltxv-2b-0.9.6-dev-audio.yaml`：
 ```yaml
 pipeline_type: base
-checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step11150_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250609_04-43-46_epoch1_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
 guidance_scale: 3
 stg_scale: 1
 rescaling_scale: 0.7

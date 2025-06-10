@@ -1,6 +1,13 @@
 pipeline_type: base
 
-checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step17894_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#checkpoint_path: "checkpoints/LTX-Video/ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+
+#checkpoint_path: "checkpoints/LTX-Video/20250519_05-45-34_global_step17894_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#checkpoint_path: "checkpoints/LTX-Video/20250605_13-32-52_global_step1004_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#checkpoint_path: "checkpoints/LTX-Video/20250607_18-26-53_epoch2_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+#checkpoint_path: "checkpoints/LTX-Video/20250609_04-43-46_global_step1313_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+checkpoint_path: "checkpoints/LTX-Video/20250609_04-43-46_epoch1_ltxv-2b-0.9.6-dev-04-25-audio-normal-modulation-v4.safetensors"
+
 #lora_model_name_or_path_or_dict: "checkpoints/LTX-Video/20250519_05-45-34_20250530_05-11-33_epoch4_lora"
 
 stg_scale: 1
@@ -16,10 +23,13 @@ sampler: "from_checkpoint" # options: "uniform", "linear-quadratic", "from_check
 prompt_enhancement_words_threshold: 50
 stochastic_sampling: false
 wav2vec_model_path: "checkpoints/wav2vec2-base-960h"
-audio_proj_path: 'checkpoints/audio_proj'
+#audio_proj_path: 'checkpoints/audio_proj'
+#audio_proj_path: 'checkpoints/LTX-Video/20250519_05-45-34_global_step17894_audio_proj_dim_2048'
+#audio_proj_path: 'checkpoints/LTX-Video/20250609_04-43-46_global_step1313_audio_proj_dim_2048'
+audio_proj_path: 'checkpoints/LTX-Video/20250609_04-43-46_epoch1_audio_proj_2048'
+
 vocal_separator_model: "checkpoints/audio-separator-models/model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"
-wav2vec_feature_mode: "last_hidden_status"
-window_range: (0,1)
+wav2vec_feature_mode: 'all_hidden_status'
 
 
 offload_to_cpu: True
