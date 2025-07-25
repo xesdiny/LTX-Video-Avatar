@@ -118,7 +118,8 @@ graph TD
         D1[to_q: Query投影] --> D4[RoPE位置编码]
         D2[to_k: Key投影] --> D4
         D3[to_v: Value投影] --> D5[多头注意力计算]
-        D4 --> D5 --> D6["输出投影"]
+        D4 --> D5 
+        D5 --> D6["输出投影"]
     end
     
     subgraph TCA(Text Cross-Attention Details)
@@ -136,7 +137,8 @@ graph TD
     
     subgraph FF [FeedForward Details]
         L1["Linear投影"] --> L2["GEGLU激活"]
-        L2 --> L3[Dropout] --> L4["Linear投影"]
+        L2 --> L3[Dropout] 
+        L3 --> L4["Linear投影"]
     end
 ```
 
