@@ -128,7 +128,7 @@ graph TD
         F3 --> F4["加权特征融合"]
     end
     
-    subgraph ACA [Audio Cross-Attention Details]
+    subgraph ACA(Audio Cross-Attention Details)
         H1[Q from hidden_states] --> H4["音频注意力计算"]
         H2[K,V from audio_embeddings] --> H4
         H3["时序对齐掩码"] --> H4
