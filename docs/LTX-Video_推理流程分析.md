@@ -649,7 +649,7 @@ graph LR
         O --> P
     end
     
-    subgraph TP [时间步处理] Timestep Processor
+    subgraph Timestep Processor
         Q[支持全局时间步<br/>timestep.ndim == 0]
         R[支持per-token时间步<br/>timestep.ndim == 2]
         S[数值稳定性处理<br/>避免边界问题]
