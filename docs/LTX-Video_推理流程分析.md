@@ -743,13 +743,13 @@ graph TD
     
     subgraph Denoising VAE decoding process on LTX-Video
         A2[扩散去噪后的 z_t] --> B2[添加控制噪声]
-        B2 --> C2[噪声潜在表示<br/>z_ti = (1-ti)z_0 + ti*ε]
-        C2 --> D2[时间步条件 t_i]
+        B2 --> C2["噪声潜在表示<br/>z_ti = (1-ti)z_0 + ti*ε"]
+        C2 --> D2["时间步条件 t_i"]
         C2 --> E2[Denoising VAE Decoder<br/>D(z_ti, t_i)]
         D2 --> E2
-        E2 --> F2[直接预测干净像素 x_0]
+        E2 --> F2["直接预测干净像素 x_0"]
         
-        subgraph "解码器内部"
+        subgraph decoder
             G2[Timestep Embedding] --> H2[条件归一化层]
             H2 --> I2[去噪卷积层]
             I2 --> J2[上采样层]
@@ -759,7 +759,7 @@ graph TD
         E2 --> G2
     end
     
-    subgraph "优势对比"
+    subgraph Advantages comparison
         L[更好的时序一致性]
         M[减少推理步骤]
         N[端到端优化]
