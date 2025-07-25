@@ -250,21 +250,21 @@ graph TD
         B["encoder_hidden_states<br/>文本T5特征<br/>(B, text_len, dim)"]
         C["audio_feature_embeds<br/>音频Wav2Vec特征<br/>(B, audio_len, dim)"]
         
-        subgraph Self-Attention (attn1)
+        subgraph Self-Attention attn1
             A1[Query] --> A
             A2[Key] --> A  
             A3[Value] --> A
             A4["encoder_hidden_states = None"]
         end
         
-        subgraph Text Cross-Attention (attn2)
+        subgraph Text Cross-Attention attn2
             B1[Query] --> A
             B2[Key] --> B
             B3[Value] --> B
             B4["encoder_hidden_states = text_features"]
         end
         
-        subgraph Audio Cross-Attention (attn3)
+        subgraph Audio Cross-Attention attn3
             C1[Query] --> A
             C2[Key] --> C
             C3[Value] --> C  
@@ -312,7 +312,7 @@ graph TD
     M -->|AttnProcessor2_0| N[PyTorch优化路径]
     M -->|AttnProcessor| O[手动实现路径]
     
-    subgraph "AttnProcessor2_0 (优化)"
+    subgraph AttnProcessor2_0 Optimize
         N --> N1[重塑为多头格式<br/>B,seq,heads,head_dim]
         N1 --> N2{使用TPU Flash Attention?}
         N2 -->|是| N3[flash_attention q k v]
@@ -321,7 +321,7 @@ graph TD
         N4 --> N5
     end
     
-    subgraph "AttnProcessor (手动)"
+    subgraph AttnProcessor 
         O --> O1[head_to_batch_dim<br/>B,seq,dim -> B*H,seq,D]
         O1 --> O2[scores = Q @ K.T / sqrt_dim]
         O2 --> O3[probs = softmax scores]
@@ -411,14 +411,14 @@ def __call__(self, attn, hidden_states, encoder_hidden_states=None, ...):
 
 ```mermaid
 graph TD
-    subgraph "文本/音频特征交互详细流程"
+    subgraph  Text&Audio Feature Cross Detail Pipe
         A[输入准备阶段] --> B[特征来源判断]
         
         B --> C[文本交叉注意力 attn2]
         B --> D[音频交叉注意力 attn3]
         B --> E[自注意力 attn1]
         
-        subgraph "文本特征交互"
+        subgraph  Text Feature Cross Attn
             C --> C1[Q = to_q hidden_states<br/>视频特征作为Query]
             C1 --> C2[K = to_k text_embeddings<br/>T5文本特征作为Key]
             C2 --> C3[V = to_v text_embeddings<br/>T5文本特征作为Value]
@@ -426,7 +426,7 @@ graph TD
             C4 --> C5[output = attention_weights @ V<br/>文本引导的视频特征]
         end
         
-        subgraph "音频特征交互"
+        subgraph Audio Feature Cross Attn
             D --> D1[Q = to_q hidden_states<br/>视频特征作为Query]
             D1 --> D2[K = to_k audio_embeddings<br/>Wav2Vec音频特征作为Key]
             D2 --> D3[V = to_v audio_embeddings<br/>Wav2Vec音频特征作为Value]
@@ -435,7 +435,7 @@ graph TD
             D5 --> D6[output = attention_weights @ V<br/>音频引导的视频特征]
         end
         
-        subgraph "自注意力处理"
+        subgraph Self Attn Pipe
             E --> E1[Q K V 都来自 hidden_states]
             E1 --> E2[RoPE位置编码处理]
             E2 --> E3[3D时空注意力计算]
@@ -639,7 +639,7 @@ graph LR
     G --> L[返回 RectifiedFlowSchedulerOutput]
     K --> L
     
-    subgraph MP [核心数学原理]
+    subgraph  Math on Velocity Field
         M[Rectified Flow: z_{t-1} = z_t - Δt * v_θ]
         N[速度场预测: v_θ(z_t, t)]
         O[噪声添加: α * x_0 + σ * ε]
@@ -647,7 +647,7 @@ graph LR
         M --> N --> O --> P
     end
     
-    subgraph TP [时间步处理]
+    subgraph TP [时间步处理] Timestep Processor
         Q[支持全局时间步<br/>timestep.ndim == 0]
         R[支持per-token时间步<br/>timestep.ndim == 2]
         S[数值稳定性处理<br/>避免边界问题]
@@ -733,12 +733,12 @@ def _run_decoder(latents, vae, is_video, vae_per_channel_normalize=False, timest
 
 ```mermaid
 graph TD
-    subgraph "传统VAE解码流程"
+    subgraph Traditional VAE decoding process
         A1[干净潜在表示 z_0] --> B1[VAE Decoder D]
         B1 --> C1[重构像素 x]
     end
     
-    subgraph "Denoising VAE解码流程 (LTX-Video)"
+    subgraph Denoising VAE decoding process on LTX-Video
         A2[扩散去噪后的 z_t] --> B2[添加控制噪声]
         B2 --> C2[噪声潜在表示<br/>z_ti = (1-ti)z_0 + ti*ε]
         C2 --> D2[时间步条件 t_i]
