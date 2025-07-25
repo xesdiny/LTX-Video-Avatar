@@ -323,9 +323,9 @@ graph TD
     
     subgraph AttnProcessor 
         O --> O1[head_to_batch_dim<br/>B,seq,dim -> B*H,seq,D]
-        O1 --> O2[scores = Q @ K.T / sqrt_dim]
+        O1 --> O2["scores = Q @ K.T / sqrt_dim"]
         O2 --> O3[probs = softmax scores]
-        O3 --> O4[output = probs @ V]
+        O3 --> O4["output = probs @ V"]
         O4 --> O5[batch_to_head_dim<br/>恢复形状]
         O5 --> O6[输出投影]
     end
@@ -423,7 +423,7 @@ graph TD
             C1 --> C2[K = to_k text_embeddings<br/>T5文本特征作为Key]
             C2 --> C3[V = to_v text_embeddings<br/>T5文本特征作为Value]
             C3 --> C4[attention_weights = softmax Q@K.T/scale]
-            C4 --> C5[output = attention_weights @ V<br/>文本引导的视频特征]
+            C4 --> C5["output = attention_weights @ V<br/>文本引导的视频特征"]
         end
         
         subgraph Audio Feature Cross Attn
@@ -432,7 +432,7 @@ graph TD
             D2 --> D3[V = to_v audio_embeddings<br/>Wav2Vec音频特征作为Value]
             D3 --> D4[时序对齐掩码处理<br/>audio_attention_mask]
             D4 --> D5[attention_weights = softmax Q@K.T/scale]
-            D5 --> D6[output = attention_weights @ V<br/>音频引导的视频特征]
+            D5 --> D6["output = attention_weights @ V<br/>音频引导的视频特征"]
         end
         
         subgraph Self Attn Pipe
