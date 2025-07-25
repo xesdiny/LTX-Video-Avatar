@@ -245,26 +245,26 @@ video_np = (video_output * 255).astype(np.uint8)
 
 ```mermaid
 graph TD
-    subgraph "注意力输入源分析"
+    subgraph Attention Input Parse
         A["hidden_states<br/>视频latent特征<br/>(B, seq_len, dim)"] 
         B["encoder_hidden_states<br/>文本T5特征<br/>(B, text_len, dim)"]
         C["audio_feature_embeds<br/>音频Wav2Vec特征<br/>(B, audio_len, dim)"]
         
-        subgraph "Self-Attention (attn1)"
+        subgraph Self-Attention (attn1)
             A1[Query] --> A
             A2[Key] --> A  
             A3[Value] --> A
             A4["encoder_hidden_states = None"]
         end
         
-        subgraph "Text Cross-Attention (attn2)"
+        subgraph Text Cross-Attention (attn2)
             B1[Query] --> A
             B2[Key] --> B
             B3[Value] --> B
             B4["encoder_hidden_states = text_features"]
         end
         
-        subgraph "Audio Cross-Attention (attn3)"
+        subgraph Audio Cross-Attention (attn3)
             C1[Query] --> A
             C2[Key] --> C
             C3[Value] --> C  
