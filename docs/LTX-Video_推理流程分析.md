@@ -644,14 +644,17 @@ graph LR
         N["速度场预测: v_θ(z_t, t)"]
         O[噪声添加: α * x_0 + σ * ε]
         P[时间连续性: ODE数值求解]
-        M --> N --> O --> P
+        M --> N 
+        N --> O 
+        O --> P
     end
     
     subgraph TP [时间步处理] Timestep Processor
         Q[支持全局时间步<br/>timestep.ndim == 0]
         R[支持per-token时间步<br/>timestep.ndim == 2]
         S[数值稳定性处理<br/>避免边界问题]
-        Q --> R --> S
+        Q --> R 
+        R --> S
     end
 ```
 
