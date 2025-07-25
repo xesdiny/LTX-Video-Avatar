@@ -422,7 +422,7 @@ graph TD
             C --> C1[Q = to_q hidden_states<br/>视频特征作为Query]
             C1 --> C2[K = to_k text_embeddings<br/>T5文本特征作为Key]
             C2 --> C3[V = to_v text_embeddings<br/>T5文本特征作为Value]
-            C3 --> C4[attention_weights = softmax Q@K.T/scale]
+            C3 --> C4["attention_weights = softmax Q@K.T/scale"]
             C4 --> C5["output = attention_weights @ V<br/>文本引导的视频特征"]
         end
         
@@ -431,7 +431,7 @@ graph TD
             D1 --> D2[K = to_k audio_embeddings<br/>Wav2Vec音频特征作为Key]
             D2 --> D3[V = to_v audio_embeddings<br/>Wav2Vec音频特征作为Value]
             D3 --> D4[时序对齐掩码处理<br/>audio_attention_mask]
-            D4 --> D5[attention_weights = softmax Q@K.T/scale]
+            D4 --> D5["attention_weights = softmax Q@K.T/scale"]
             D5 --> D6["output = attention_weights @ V<br/>音频引导的视频特征"]
         end
         
