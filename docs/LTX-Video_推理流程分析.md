@@ -118,25 +118,25 @@ graph TD
         D1[to_q: Query投影] --> D4[RoPE位置编码]
         D2[to_k: Key投影] --> D4
         D3[to_v: Value投影] --> D5[多头注意力计算]
-        D4 --> D5 --> D6[输出投影]
+        D4 --> D5 --> D6["输出投影"]
     end
     
     subgraph TCA(Text Cross-Attention Details)
-        F1[Q from hidden_states] --> F3[注意力权重计算]
+        F1[Q from hidden_states] --> F3["注意力权重计算"]
         F2[K,V from text_embeddings] --> F3
-        F3 --> F4[加权特征融合]
+        F3 --> F4["加权特征融合"]
     end
     
     subgraph ACA [Audio Cross-Attention Details]
-        H1[Q from hidden_states] --> H4[音频注意力计算]
+        H1[Q from hidden_states] --> H4["音频注意力计算"]
         H2[K,V from audio_embeddings] --> H4
-        H3[时序对齐掩码] --> H4
-        H4 --> H5[门控融合]
+        H3["时序对齐掩码"] --> H4
+        H4 --> H5["门控融合"]
     end
     
     subgraph FF [FeedForward Details]
-        L1[Linear投影] --> L2[GEGLU激活]
-        L2 --> L3[Dropout] --> L4[Linear投影]
+        L1["Linear投影"] --> L2["GEGLU激活"]
+        L2 --> L3[Dropout] --> L4["Linear投影"]
     end
 ```
 
