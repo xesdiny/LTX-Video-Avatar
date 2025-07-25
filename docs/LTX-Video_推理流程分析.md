@@ -640,7 +640,7 @@ graph LR
     K --> L
     
     subgraph  Math on Velocity Field
-        M[Rectified Flow: z_{t-1} = z_t - Δt * v_θ]
+        M["Rectified Flow: z_{t-1} = z_t - Δt * v_θ"]
         N[速度场预测: v_θ(z_t, t)]
         O[噪声添加: α * x_0 + σ * ε]
         P[时间连续性: ODE数值求解]
