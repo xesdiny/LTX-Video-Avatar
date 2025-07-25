@@ -745,7 +745,7 @@ graph TD
         A2[扩散去噪后的 z_t] --> B2[添加控制噪声]
         B2 --> C2["噪声潜在表示<br/>z_ti = (1-ti)z_0 + ti*ε"]
         C2 --> D2["时间步条件 t_i"]
-        C2 --> E2[Denoising VAE Decoder<br/>D(z_ti, t_i)]
+        C2 --> E2["Denoising VAE Decoder<br/>D(z_ti, t_i)"]
         D2 --> E2
         E2 --> F2["直接预测干净像素 x_0"]
         
