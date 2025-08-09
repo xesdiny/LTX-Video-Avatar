@@ -1,61 +1,36 @@
 <div align="center">
 
-# LTX-Video
+# LTX-Video-Avatar
 
-This is the official repository for LTX-Video.
+基于官方 LTX-Video 定制与工程化改造的本地推理与服务化项目。
 
-[Website](https://www.lightricks.com/ltxv) |
-[Model](https://huggingface.co/Lightricks/LTX-Video) |
-[Demo](https://app.ltx.studio/motion-workspace?videoModel=ltxv-13b) |
-[Paper](https://arxiv.org/abs/2501.00103) |
-[Trainer](https://github.com/Lightricks/LTX-Video-Trainer) |
-[Discord](https://discord.gg/Mn8BRgUKKy)
+[技术论文](https://arxiv.org/abs/2501.00103) · [Hugging Face 模型](https://huggingface.co/Lightricks/LTX-Video)
 
 </div>
 
-## Table of Contents
+## 目录
 
-- [Introduction](#introduction)
-- [What's new](#news)
-- [Models & Workflows](#models--workflows)
-- [Quick Start Guide](#quick-start-guide)
-  - [Use online](#online-inference)
-  - [Run locally](#run-locally)
-    - [Installation](#installation)
-    - [Inference](#inference)
-  - [ComfyUI Integration](#comfyui-integration)
-  - [Diffusers Integration](#diffusers-integration)
-- [Model User Guide](#model-user-guide)
-- [Community Contribution](#community-contribution)
-- [Training](#⚡️-training)
-- [Join Us!](#🚀-join-us)
-- [Acknowledgement](#acknowledgement)
+- [项目简介](#项目简介)
+- [快速开始](#快速开始)
+- [关键改动（相对官方）](#关键改动相对官方)
+- [模型与资源](#模型与资源)
+- [兼容性与建议配置](#兼容性与建议配置)
+- [文档导航](#文档导航)
+- [许可证与致谢](#许可证与致谢)
+- [引用](#引用)
 
-# Introduction
+# 项目简介
 
-LTX-Video is the first DiT-based video generation model that can generate high-quality videos in *real-time*.
-It can generate 30 FPS videos at 1216×704 resolution, faster than it takes to watch them.
-The model is trained on a large-scale dataset of diverse videos and can generate high-resolution videos
-with realistic and diverse content.
+LTX-Video-Avatar 在官方 LTX-Video 的基础上，聚焦本地化部署与服务化改造，补充了音频条件生成链路、分布式并行推理与 Gradio Web 服务等工程能力，便于快速落地与演示。
 
-The model supports text-to-image, image-to-video, keyframe-based animation, video extension (both forward and backward), video-to-video transformations, and any combination of these features.
+- 多模态条件生成：文本、图像、音频
+- 推理模式：单机/并行推理、Web 服务
+- 工程增强：CPU 卸载、跳层策略、实时日志与缓存清理
+- 文档与示例：完整部署与推理说明，示例资源位于 `assets/examples/`
 
-### Image to video examples
-| | | |
-|:---:|:---:|:---:|
-| ![example1](./docs/_static/ltx-video_i2v_example_00001.gif) | ![example2](./docs/_static/ltx-video_i2v_example_00002.gif) | ![example3](./docs/_static/ltx-video_i2v_example_00003.gif) |
-| ![example4](./docs/_static/ltx-video_i2v_example_00004.gif) | ![example5](./docs/_static/ltx-video_i2v_example_00005.gif) |  ![example6](./docs/_static/ltx-video_i2v_example_00006.gif) |
-| ![example7](./docs/_static/ltx-video_i2v_example_00007.gif) |  ![example8](./docs/_static/ltx-video_i2v_example_00008.gif) | ![example9](./docs/_static/ltx-video_i2v_example_00009.gif) |
+（示例动图参见 `docs/_static/`）
 
-
-### Text to video examples
-| | | |
-|:---:|:---:|:---:|
-| ![example1](./docs/_static/ltx-video_example_00001.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A woman with long brown hair and light skin smiles at another woman...</summary>A woman with long brown hair and light skin smiles at another woman with long blonde hair. The woman with brown hair wears a black jacket and has a small, barely noticeable mole on her right cheek. The camera angle is a close-up, focused on the woman with brown hair's face. The lighting is warm and natural, likely from the setting sun, casting a soft glow on the scene. The scene appears to be real-life footage.</details> | ![example10](./docs/_static/ltx-video_example_00010.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A clear, turquoise river flows through a rocky canyon...</summary>A clear, turquoise river flows through a rocky canyon, cascading over a small waterfall and forming a pool of water at the bottom.The river is the main focus of the scene, with its clear water reflecting the surrounding trees and rocks. The canyon walls are steep and rocky, with some vegetation growing on them. The trees are mostly pine trees, with their green needles contrasting with the brown and gray rocks. The overall tone of the scene is one of peace and tranquility.</details> | ![example3](./docs/_static/ltx-video_example_00015.gif)<br><details style="max-width: 300px; margin: auto;"><summary>Two police officers in dark blue uniforms and matching hats...</summary>Two police officers in dark blue uniforms and matching hats enter a dimly lit room through a doorway on the left side of the frame. The first officer, with short brown hair and a mustache, steps inside first, followed by his partner, who has a shaved head and a goatee. Both officers have serious expressions and maintain a steady pace as they move deeper into the room. The camera remains stationary, capturing them from a slightly low angle as they enter. The room has exposed brick walls and a corrugated metal ceiling, with a barred window visible in the background. The lighting is low-key, casting shadows on the officers' faces and emphasizing the grim atmosphere. The scene appears to be from a film or television show.</details> |
-| ![example5](./docs/_static/ltx-video_example_00005.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A woman with light skin, wearing a blue jacket and a black hat...</summary>A woman with light skin, wearing a blue jacket and a black hat with a veil, looks down and to her right, then back up as she speaks; she has brown hair styled in an updo, light brown eyebrows, and is wearing a white collared shirt under her jacket; the camera remains stationary on her face as she speaks; the background is out of focus, but shows trees and people in period clothing; the scene is captured in real-life footage.</details> | ![example6](./docs/_static/ltx-video_example_00006.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A man in a dimly lit room talks on a vintage telephone...</summary>A man in a dimly lit room talks on a vintage telephone, hangs up, and looks down with a sad expression. He holds the black rotary phone to his right ear with his right hand, his left hand holding a rocks glass with amber liquid. He wears a brown suit jacket over a white shirt, and a gold ring on his left ring finger. His short hair is neatly combed, and he has light skin with visible wrinkles around his eyes. The camera remains stationary, focused on his face and upper body. The room is dark, lit only by a warm light source off-screen to the left, casting shadows on the wall behind him. The scene appears to be from a movie.</details> | ![example7](./docs/_static/ltx-video_example_00007.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A prison guard unlocks and opens a cell door...</summary>A prison guard unlocks and opens a cell door to reveal a young man sitting at a table with a woman. The guard, wearing a dark blue uniform with a badge on his left chest, unlocks the cell door with a key held in his right hand and pulls it open; he has short brown hair, light skin, and a neutral expression. The young man, wearing a black and white striped shirt, sits at a table covered with a white tablecloth, facing the woman; he has short brown hair, light skin, and a neutral expression. The woman, wearing a dark blue shirt, sits opposite the young man, her face turned towards him; she has short blonde hair and light skin. The camera remains stationary, capturing the scene from a medium distance, positioned slightly to the right of the guard. The room is dimly lit, with a single light fixture illuminating the table and the two figures. The walls are made of large, grey concrete blocks, and a metal door is visible in the background. The scene is captured in real-life footage.</details> |
-| ![example2](./docs/_static/ltx-video_example_00014.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A man walks towards a window, looks out, and then turns around...</summary>A man walks towards a window, looks out, and then turns around. He has short, dark hair, dark skin, and is wearing a brown coat over a red and gray scarf. He walks from left to right towards a window, his gaze fixed on something outside. The camera follows him from behind at a medium distance. The room is brightly lit, with white walls and a large window covered by a white curtain. As he approaches the window, he turns his head slightly to the left, then back to the right. He then turns his entire body to the right, facing the window. The camera remains stationary as he stands in front of the window. The scene is captured in real-life footage.</details> | ![example13](./docs/_static/ltx-video_example_00013.gif)<br><details style="max-width: 300px; margin: auto;"><summary>The camera pans across a cityscape of tall buildings...</summary>The camera pans across a cityscape of tall buildings with a circular building in the center. The camera moves from left to right, showing the tops of the buildings and the circular building in the center. The buildings are various shades of gray and white, and the circular building has a green roof. The camera angle is high, looking down at the city. The lighting is bright, with the sun shining from the upper left, casting shadows from the buildings. The scene is computer-generated imagery.</details> | ![example11](./docs/_static/ltx-video_example_00011.gif)<br><details style="max-width: 300px; margin: auto;"><summary>A man in a suit enters a room and speaks to two women...</summary>A man in a suit enters a room and speaks to two women sitting on a couch. The man, wearing a dark suit with a gold tie, enters the room from the left and walks towards the center of the frame. He has short gray hair, light skin, and a serious expression. He places his right hand on the back of a chair as he approaches the couch. Two women are seated on a light-colored couch in the background. The woman on the left wears a light blue sweater and has short blonde hair. The woman on the right wears a white sweater and has short blonde hair. The camera remains stationary, focusing on the man as he enters the room. The room is brightly lit, with warm tones reflecting off the walls and furniture. The scene appears to be from a film or television show.</details> |
-
-# News
+## 快速开始
 
 ## May, 14th, 2025: New distilled model 13B v0.9.7:
 - Release a new 13B distilled model [ltxv-13b-0.9.7-distilled](https://huggingface.co/Lightricks/LTX-Video/blob/main/ltxv-13b-0.9.7-distilled.safetensors)
@@ -140,73 +115,15 @@ The model supports text-to-image, image-to-video, keyframe-based animation, vide
 
 # Quick Start Guide
 
-## Online inference
-The model is accessible right away via the following links:
-- [LTX-Studio image-to-video (13B-mix)](https://app.ltx.studio/motion-workspace?videoModel=ltxv-13b)
-- [LTX-Studio image-to-video (13B distilled)](https://app.ltx.studio/motion-workspace?videoModel=ltxv)
-- [Fal.ai text-to-video](https://fal.ai/models/fal-ai/ltx-video)
-- [Fal.ai image-to-video](https://fal.ai/models/fal-ai/ltx-video/image-to-video)
-- [Replicate text-to-video and image-to-video](https://replicate.com/lightricks/ltx-video)
+详细安装、模型准备与命令请参考：
 
-## Run locally
+- `docs/deploy_readme.md`（环境、依赖、模型下载、配置文件样例）
+- `docs/LTX-Video_推理执行流程文档.md`（离线/并行推理流程、约束、性能）
+- `docs/Gradio服务配置与测试文档.md`（Web 服务、并发、日志与监控）
 
-### Installation
-The codebase was tested with Python 3.10.5, CUDA version 12.2, and supports PyTorch >= 2.1.2.
-On macos, MPS was tested with PyTorch 2.3.0, and should support PyTorch == 2.3 or >= 2.6.
-
-```bash
-git clone https://github.com/Lightricks/LTX-Video.git
-cd LTX-Video
-
-# create env
-python -m venv env
-source env/bin/activate
-python -m pip install -e .\[inference-script\]
-```
-
-### Inference
-
-📝 **Note:** For best results, we recommend using our [ComfyUI](#comfyui-integration) workflow. We’re working on updating the inference.py script to match the high quality and output fidelity of ComfyUI.
-
-To use our model, please follow the inference code in [inference.py](./inference.py):
-
-#### For text-to-video generation:
-
-```bash
-python inference.py --prompt "PROMPT" --height HEIGHT --width WIDTH --num_frames NUM_FRAMES --seed SEED --pipeline_config configs/ltxv-13b-0.9.7-distilled.yaml
-```
-
-#### For image-to-video generation:
-
-```bash
-python inference.py --prompt "PROMPT" --conditioning_media_paths IMAGE_PATH --conditioning_start_frames 0 --height HEIGHT --width WIDTH --num_frames NUM_FRAMES --seed SEED --pipeline_config configs/ltxv-13b-0.9.7-distilled.yaml
-```
-
-#### Extending a video:
-
-📝 **Note:** Input video segments must contain a multiple of 8 frames plus 1 (e.g., 9, 17, 25, etc.), and the target frame number should be a multiple of 8.
-
-
-```bash
-python inference.py --prompt "PROMPT" --conditioning_media_paths VIDEO_PATH --conditioning_start_frames START_FRAME --height HEIGHT --width WIDTH --num_frames NUM_FRAMES --seed SEED --pipeline_config configs/ltxv-13b-0.9.7-distilled.yaml
-```
-
-#### For video generation with multiple conditions:
-
-You can now generate a video conditioned on a set of images and/or short video segments.
-Simply provide a list of paths to the images or video segments you want to condition on, along with their target frame numbers in the generated video. You can also specify the conditioning strength for each item (default: 1.0).
-
-```bash
-python inference.py --prompt "PROMPT" --conditioning_media_paths IMAGE_OR_VIDEO_PATH_1 IMAGE_OR_VIDEO_PATH_2 --conditioning_start_frames TARGET_FRAME_1 TARGET_FRAME_2 --height HEIGHT --width WIDTH --num_frames NUM_FRAMES --seed SEED --pipeline_config configs/ltxv-13b-0.9.7-distilled.yaml
-```
-
-## ComfyUI Integration
-To use our model with ComfyUI, please follow the instructions at [https://github.com/Lightricks/ComfyUI-LTXVideo/](https://github.com/Lightricks/ComfyUI-LTXVideo/).
-
-## Diffusers Integration
-To use our model with the Diffusers Python library, check out the [official documentation](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ltx_video).
-
-Diffusers also support an 8-bit version of LTX-Video, [see details below](#ltx-videoq8)
+（可选）社区生态参考：
+- ComfyUI 工作流与节点扩展：`https://github.com/Lightricks/ComfyUI-LTXVideo/`、`https://github.com/logtd/ComfyUI-LTXTricks`
+- Diffusers 集成文档：`https://huggingface.co/docs/diffusers/main/en/api/pipelines/ltx_video`
 
 # Model User Guide
 
@@ -237,78 +154,30 @@ When using `LTXVideoPipeline` directly, you can enable prompt enhancement by set
 
 📝 For advanced parameters usage, please see `python inference.py --help`
 
-## Community Contribution
+## 社区参考与贡献
 
-### ComfyUI-LTXTricks 🛠️
+- ComfyUI-LTXTricks：`https://github.com/logtd/ComfyUI-LTXTricks`
+- LTX-VideoQ8：`https://github.com/KONAKONA666/LTX-Video`（8-bit 优化）
+- TeaCache4LTX-Video：`https://github.com/ali-vilab/TeaCache/tree/main/TeaCache4LTX-Video`
 
-A community project providing additional nodes for enhanced control over the LTX Video model. It includes implementations of advanced techniques like RF-Inversion, RF-Edit, FlowEdit, and more. These nodes enable workflows such as Image and Video to Video (I+V2V), enhanced sampling via Spatiotemporal Skip Guidance (STG), and interpolation with precise frame settings.
+## 训练（参考官方）
 
-- **Repository:** [ComfyUI-LTXTricks](https://github.com/logtd/ComfyUI-LTXTricks)
-- **Features:**
-  - 🔄 **RF-Inversion:** Implements [RF-Inversion](https://rf-inversion.github.io/) with an [example workflow here](https://github.com/logtd/ComfyUI-LTXTricks/blob/main/example_workflows/example_ltx_inversion.json).
-  - ✂️ **RF-Edit:** Implements [RF-Solver-Edit](https://github.com/wangjiangshan0725/RF-Solver-Edit) with an [example workflow here](https://github.com/logtd/ComfyUI-LTXTricks/blob/main/example_workflows/example_ltx_rf_edit.json).
-  - 🌊 **FlowEdit:** Implements [FlowEdit](https://github.com/fallenshock/FlowEdit) with an [example workflow here](https://github.com/logtd/ComfyUI-LTXTricks/blob/main/example_workflows/example_ltx_flow_edit.json).
-  - 🎥 **I+V2V:** Enables Video to Video with a reference image. [Example workflow](https://github.com/logtd/ComfyUI-LTXTricks/blob/main/example_workflows/example_ltx_iv2v.json).
-  - ✨ **Enhance:** Partial implementation of [STGuidance](https://junhahyung.github.io/STGuidance/). [Example workflow](https://github.com/logtd/ComfyUI-LTXTricks/blob/main/example_workflows/example_ltxv_stg.json).
-  - 🖼️ **Interpolation and Frame Setting:** Nodes for precise control of latents per frame. [Example workflow](https://github.com/logtd/ComfyUI-LTXTricks/blob/main/example_workflows/example_ltx_interpolation.json).
+如需训练/微调，请参考官方开源仓库：`https://github.com/Lightricks/LTX-Video-Trainer`。
 
 
-### LTX-VideoQ8 🎱 <a id="ltx-videoq8"></a>
+## 加入与交流
 
-**LTX-VideoQ8** is an 8-bit optimized version of [LTX-Video](https://github.com/Lightricks/LTX-Video), designed for faster performance on NVIDIA ADA GPUs.
+本仓库面向本地化落地与工程实践，如需与官方团队交流，请参见官方页面与社区链接。
 
-- **Repository:** [LTX-VideoQ8](https://github.com/KONAKONA666/LTX-Video)
-- **Features:**
-  - 🚀 Up to 3X speed-up with no accuracy loss
-  - 🎥 Generate 720x480x121 videos in under a minute on RTX 4060 (8GB VRAM)
-  - 🛠️ Fine-tune 2B transformer models with precalculated latents
-- **Community Discussion:** [Reddit Thread](https://www.reddit.com/r/StableDiffusion/comments/1h79ks2/fast_ltx_video_on_rtx_4060_and_other_ada_gpus/)
-- **Diffusers integration:** A diffusers integration for the 8-bit model is already out! [Details here](https://github.com/sayakpaul/q8-ltx-video)
+## 许可证与致谢
+
+- 参考官方许可：OpenRail-M（详见本仓库 `LICENSE`）
+- 致谢官方项目与社区生态：LTX-Video、Diffusers、Transformers、DiT、PixArt-alpha 等
 
 
-### TeaCache for LTX-Video 🍵 <a id="TeaCache"></a>
+## 引用
 
-**TeaCache** is a training-free caching approach that leverages timestep differences across model outputs to accelerate LTX-Video inference by up to 2x without significant visual quality degradation.
-
-- **Repository:** [TeaCache4LTX-Video](https://github.com/ali-vilab/TeaCache/tree/main/TeaCache4LTX-Video)
-- **Features:**
-  - 🚀 Speeds up LTX-Video inference.
-  - 📊 Adjustable trade-offs between speed (up to 2x) and visual quality using configurable parameters.
-  - 🛠️ No retraining required: Works directly with existing models.
-
-### Your Contribution
-
-...is welcome! If you have a project or tool that integrates with LTX-Video,
-please let us know by opening an issue or pull request.
-
-# ⚡️ Training
-
-We provide an open-source repository for fine-tuning the LTX-Video model: [LTX-Video-Trainer](https://github.com/Lightricks/LTX-Video-Trainer).
-This repository supports both the 2B and 13B model variants, enabling full fine-tuning as well as LoRA (Low-Rank Adaptation) fine-tuning for more efficient training.
-
-Explore the repository to customize the model for your specific use cases!
-More information and training instructions can be found in the [README](https://github.com/Lightricks/LTX-Video-Trainer/blob/main/README.md).
-
-
-# 🚀 Join Us
-
-Want to work on cutting-edge AI research and make a real impact on millions of users worldwide?
-
-At **Lightricks**, an AI-first company, we're revolutionizing how visual content is created.
-
-If you are passionate about AI, computer vision, and video generation, we would love to hear from you!
-
-Please visit our [careers page](https://careers.lightricks.com/careers?query=&office=all&department=R%26D) for more information.
-
-# Acknowledgement
-
-We are grateful for the following awesome projects when implementing LTX-Video:
-* [DiT](https://github.com/facebookresearch/DiT) and [PixArt-alpha](https://github.com/PixArt-alpha/PixArt-alpha): vision transformers for image generation.
-
-
-## Citation
-
-📄 Our tech report is out! If you find our work helpful, please ⭐️ star the repository and cite our paper.
+如需在论文或报告中引用本项目，请参考官方论文：
 
 ```
 @article{HaCohen2024LTXVideo,

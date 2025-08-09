@@ -1,12 +1,12 @@
 # Gradio 服务配置与测试文档
 
-本文档详细说明如何配置和运行 LTX-Video 的 Gradio Web 服务 (`app_demo.py`)，包括服务启动流程、配置说明和客户端测试方法。
+本文档详细说明如何配置和运行 LTX-Video-Avatar 的 Gradio Web 服务 (`app_demo.py`)，包括服务启动流程、配置说明和客户端测试方法。
 
 ## 1. Gradio 服务概述
 
 ### 1.1 服务架构
 
-LTX-Video Gradio 服务基于分布式架构设计：
+LTX-Video-Avatar Gradio 服务基于分布式架构设计：
 
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
@@ -199,7 +199,7 @@ transformer_type: "diffusers"    # 使用diffusers格式
 
 ```python
 def create_gradio_interface():
-    with gr.Blocks(title="LTX-Video Generator") as interface:
+    with gr.Blocks(title="LTX-Video-Avatar Generator") as interface:
         # 输入区域
         with gr.Row():
             with gr.Column():

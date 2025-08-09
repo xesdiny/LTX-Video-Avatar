@@ -1,8 +1,8 @@
-# LTX-Video 图生视频推理流程分析
+# LTX-Video-Avatar 图生视频推理流程分析
 
 ## 概述
 
-LTX-Video是一个基于PixArt-alpha架构改进的视频生成模型，采用DIT (Diffusion Transformer)架构，支持文本、图像、音频的多模态条件输入。本文档详细分析了从输入图像经过VAE编码，到DIT中与条件特征进行交互，以及最终解码输出视频的完整推理流程。
+LTX-Video-Avatar是一个基于PixArt-alpha架构改进的视频生成模型，采用DIT (Diffusion Transformer)架构，支持文本、图像、音频的多模态条件输入。本文档详细分析了从输入图像经过VAE编码，到DIT中与条件特征进行交互，以及最终解码输出视频的完整推理流程。
 
 ## 整体架构概览
 
@@ -672,7 +672,7 @@ graph LR
 
 ### Shared Diffusion Objective 原理
 
-LTX-Video的一个重要创新是**Shared Diffusion Objective**，即VAE解码器不仅负责潜在空间到像素空间的转换，还承担最后一步的去噪任务。
+LTX-Video-Avatar的一个重要创新是**Shared Diffusion Objective**，即VAE解码器不仅负责潜在空间到像素空间的转换，还承担最后一步的去噪任务。
 
 #### 传统VAE vs Denoising VAE
 
@@ -741,7 +741,7 @@ graph TD
         B1 --> C1[重构像素 x]
     end
     
-    subgraph Denoising VAE decoding process on LTX-Video
+    subgraph Denoising VAE decoding process on LTX-Video-Avatar
         A2[扩散去噪后的 z_t] --> B2[添加控制噪声]
         B2 --> C2["噪声潜在表示<br/>z_ti = (1-ti)z_0 + ti*ε"]
         C2 --> D2["时间步条件 t_i"]
@@ -770,7 +770,7 @@ graph TD
 ### 数学原理详解
 
 #### 1. 扩散噪声添加公式
-在解码阶段，LTX-Video使用以下公式添加控制噪声：
+在解码阶段，LTX-Video-Avatar使用以下公式添加控制噪声：
 
 $$z_{t_i} = (1 - \alpha_i) \cdot z_0 + \alpha_i \cdot \epsilon$$
 
@@ -905,7 +905,7 @@ sequenceDiagram
 
 ## 总结
 
-LTX-Video通过精心设计的多层注意力机制，实现了高质量的图生视频生成：
+LTX-Video-Avatar通过精心设计的多层注意力机制，实现了高质量的图生视频生成：
 
 1. **多模态融合**：文本、图像、音频条件的有效整合
 2. **时空建模**：3D注意力机制处理视频的时序和空间关系

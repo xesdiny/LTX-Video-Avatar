@@ -1,6 +1,6 @@
-# LTX-Video 文档中心
+# LTX-Video-Avatar 文档中心
 
-欢迎来到 LTX-Video 项目的文档中心！这里包含了项目的完整技术文档，帮助您快速理解、部署和使用 LTX-Video 视频生成模型。
+欢迎来到 LTX-Video-Avatar 项目的文档中心！这里包含了项目的完整技术文档，帮助您快速理解、部署和使用 LTX-Video-Avatar 视频生成模型。
 
 ## 📚 文档目录
 
@@ -95,8 +95,7 @@
 ## 🔗 **相关链接**
 
 - **[主项目 README](../README.md)** - 项目概述和快速开始
-- **[CLAUDE.md](../CLAUDE.md)** - Claude Code 开发指南
-- **[官方论文](https://arxiv.org/abs/2501.00103)** - LTX-Video 技术论文
+- **[官方论文](https://arxiv.org/abs/2501.00103)** - LTX-Video-Avatar 技术论文
 - **[Hugging Face 模型](https://huggingface.co/Lightricks/LTX-Video)** - 预训练模型下载
 - **[ComfyUI 集成](https://github.com/Lightricks/ComfyUI-LTXVideo)** - ComfyUI 工作流
 

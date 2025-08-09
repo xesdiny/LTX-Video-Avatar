@@ -1,6 +1,6 @@
-# LTX-Video 推理执行流程文档
+# LTX-Video-Avatar 推理执行流程文档
 
-本文档详细分析 LTX-Video 模型的推理执行流程，包括单机推理 (`inference.py`) 和并行推理 (`inference_parallel.py`) 的完整操作逻辑。
+本文档详细分析 LTX-Video-Avatar 模型的推理执行流程，包括单机推理 (`inference.py`) 和并行推理 (`inference_parallel.py`) 的完整操作逻辑。
 
 ## 1. 单机推理流程 (inference.py)
 
